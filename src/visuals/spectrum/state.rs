@@ -8,9 +8,7 @@ use super::render::{
     RAMP_SIZE, SpectrumParams, cartesian_to_normalized, interpolate, normalized_to_cartesian,
 };
 use crate::persistence::settings::SpectrumSettings;
-use crate::util::audio::{
-    Channel, DISPLAY_MIN_HZ, FrequencyScale, WindowKind, fmt_freq, smoothing_weight,
-};
+use crate::util::audio::{Channel, FrequencyScale, WindowKind, fmt_freq, smoothing_weight};
 use crate::util::color::{color_to_rgba, with_alpha};
 use crate::util::{lerp, set_if_changed};
 use crate::visuals::options::{PeakLabelMode, SpectrumDisplayMode, SpectrumWeightingMode};
@@ -86,7 +84,11 @@ crate::macros::default_struct! {
         tooltip: Readout = Readout::default(),
         pub(in crate::visuals) inspected: bool = false,
         effective_range: Option<(f32, f32)> = None,
-        x_cache_key: (usize, u32, FrequencyScale, bool) = (0, 0, FrequencyScale::default(), false),
+        // The dB span drawn from the floor (0) to the top (1): fixed, or followed by `auto_range`.
+        db_range: (f32, f32) = (SpectrumSettings::default().floor_db.get(), MAX_DB),
+        auto_range: AutoRange = AutoRange::default(),
+        x_cache_key: (usize, u32, u32, FrequencyScale, bool) =
+            (0, 0, 0, FrequencyScale::default(), false),
         x_cache: Vec<f32> = Vec::new(),
         bin_octaves: Vec<f32> = Vec::new(),
         tilt_span: [f32; 2] = [0.0; 2],
@@ -122,8 +124,51 @@ impl SpectrumState {
             *points = Arc::clone(&EMPTY_POINTS);
         }
         self.effective_range = None;
+        self.auto_range = AutoRange::default();
         self.peak = None;
         self.geometry.invalidate();
+    }
+
+    /// The dB span the traces are drawn in: the fixed floor up to 0 dB, or Easy Effects'
+    /// automatic range over the primary trace (the secondary one when it is the only one).
+    fn level_range(
+        &mut self,
+        snap: &SpectrumSnapshot,
+        slots: [Option<usize>; 2],
+        bands: &[Option<Vec<(f32, f32)>>; 2],
+        range: (f32, f32),
+    ) -> (f32, f32) {
+        let settings = &self.settings;
+        let floor = settings.floor_db.get();
+        let Some(slot) = (0..2).find(|&slot| slots[slot].is_some()) else {
+            return (floor, MAX_DB);
+        };
+        if !settings.auto_range {
+            self.auto_range = AutoRange::default();
+            return (floor, MAX_DB);
+        }
+        let mut levels: Vec<f32> = match &bands[slot] {
+            Some(bands) => bands.iter().map(|&(_, db)| db).collect(),
+            None => {
+                let weighting = [settings.weighting_mode, settings.secondary_weighting_mode][slot];
+                let db = trace_db(&snap.traces[slots[slot].unwrap_or(0)], weighting);
+                let visible = interior_bins(&snap.frequency_bins, range);
+                db[visible.clone()]
+                    .iter()
+                    .zip(&self.bin_octaves[visible])
+                    .map(|(&m, &octaves)| {
+                        if m <= snap.floor_db {
+                            f32::NEG_INFINITY
+                        } else {
+                            m + settings.tilt_db.get() * octaves
+                        }
+                    })
+                    .collect()
+            }
+        };
+        let span = settings.auto_range_span_db.get();
+        self.auto_range
+            .update(&mut levels, snap.elapsed, floor, MAX_DB, span)
     }
 
     pub fn apply_snapshot(&mut self, snap: &SpectrumSnapshot) {
@@ -134,17 +179,35 @@ impl SpectrumState {
             return;
         };
         let slots = trace_slots(self.settings.source, self.settings.secondary_source);
-        let min_f = DISPLAY_MIN_HZ;
-        let max_f = max_f.max(min_f * MIN_DISPLAY_RANGE_FACTOR);
+        let (min_f, max_f) = display_range(&self.settings, max_f, MIN_DISPLAY_RANGE_FACTOR);
         self.ensure_x_cache(min_f, max_f, bins);
-        let settings = &self.settings;
+        let weightings = [
+            self.settings.weighting_mode,
+            self.settings.secondary_weighting_mode,
+        ];
+        // Smooth mode draws Easy Effects' log-spaced power bands instead of one point per bin.
+        let smooth = self.settings.display_mode == SpectrumDisplayMode::Smooth;
+        let bands: [Option<Vec<(f32, f32)>>; 2] = std::array::from_fn(|slot| {
+            let trace = slots[slot].filter(|_| smooth)?;
+            Some(band_levels(
+                &self.settings,
+                bins,
+                trace_db(&snap.traces[trace], weightings[slot]),
+                snap.floor_db,
+                (min_f, max_f),
+                self.tilt_span,
+            ))
+        });
+        self.db_range = self.level_range(snap, slots, &bands, (min_f, max_f));
+        let (settings, db_range) = (&self.settings, self.db_range);
 
-        for (((points, spare), trace), weighting) in self
+        for ((((points, spare), trace), weighting), bands) in self
             .points
             .iter_mut()
             .zip(&mut self.spare_points)
             .zip(slots)
-            .zip([settings.weighting_mode, settings.secondary_weighting_mode])
+            .zip(weightings)
+            .zip(&bands)
         {
             let Some(trace) = trace else {
                 *points = Arc::clone(&EMPTY_POINTS);
@@ -159,15 +222,21 @@ impl SpectrumState {
             }
             let points = Arc::get_mut(points).expect("unshared spectrum geometry");
             points.clear();
-            build_single_points_into(
-                points,
-                settings,
-                (min_f, max_f),
-                snap,
-                trace_db(&snap.traces[trace], weighting),
-                &self.x_cache,
-                &self.bin_octaves,
-            );
+            match bands {
+                Some(bands) => {
+                    build_band_points_into(points, settings, (min_f, max_f), bands, db_range)
+                }
+                None => build_single_points_into(
+                    points,
+                    settings,
+                    (min_f, max_f),
+                    snap,
+                    trace_db(&snap.traces[trace], weighting),
+                    &self.x_cache,
+                    &self.bin_octaves,
+                    db_range,
+                ),
+            }
         }
         let peak = slots[0]
             .filter(|_| settings.peak_label != PeakLabelMode::Off)
@@ -181,6 +250,7 @@ impl SpectrumState {
         let settings = &self.settings;
         let key = (
             bins.len(),
+            min_f.to_bits(),
             max_f.to_bits(),
             settings.frequency_scale,
             settings.reverse_frequency,
@@ -306,7 +376,7 @@ impl SpectrumState {
         }
         let x = view_x(&self.settings, (min_f, max_f))(f);
         // peak and level are measured un-tilted on purpose.
-        let y = level(m + self.tilt_at(f), self.settings.floor_db.get());
+        let y = level(m + self.tilt_at(f), self.db_range);
         if y < MIN_NORMALIZED_LEVEL {
             return None;
         }
@@ -320,7 +390,7 @@ impl SpectrumState {
         let [x, y] = cartesian_to_normalized(turn.frame(bounds), turn.to_frame(bounds, cursor));
         let x = orient(settings, x);
         let frequency = settings.frequency_scale.freq_at(min_f, max_f, x);
-        let db = lerp(settings.floor_db.get(), MAX_DB, y) - self.tilt_at(frequency);
+        let db = lerp(self.db_range.0, self.db_range.1, y) - self.tilt_at(frequency);
         Some((frequency, db))
     }
 
@@ -568,16 +638,16 @@ fn build_single_points_into(
     db: &[f32],
     x_cache: &[f32],
     bin_octaves: &[f32],
+    db_range: (f32, f32),
 ) {
     let bins = &snap.frequency_bins;
-    let floor = settings.floor_db.get();
     let tilt = settings.tilt_db.get();
     // Levels at the captured floor are unknown, so tilt leaves them at rest.
     let mut push = |x, m: f32, octaves: f32| {
         let y = if m <= snap.floor_db {
             0.0
         } else {
-            level(m + tilt * octaves, floor)
+            level(m + tilt * octaves, db_range)
         };
         if y.is_finite() {
             out.push([x, y]);
@@ -605,8 +675,170 @@ fn interior_bins(bins: &[f32], (min_f, max_f): (f32, f32)) -> Range<usize> {
     bins.partition_point(|&f| f <= min_f)..bins.partition_point(|&f| f < max_f)
 }
 
-fn level(db: f32, floor: f32) -> f32 {
-    ((db - floor) * (MAX_DB - floor).recip()).clamp(0.0, 1.0)
+fn level(db: f32, (low, high): (f32, f32)) -> f32 {
+    ((db - low) * (high - low).recip()).clamp(0.0, 1.0)
+}
+
+/// The displayed frequency range: the settings' minimum and maximum (a maximum at or below the
+/// minimum means up to `top`, the highest bin), kept at least `min_factor` wide.
+fn display_range(settings: &SpectrumSettings, top: f32, min_factor: f32) -> (f32, f32) {
+    let min_f = settings.min_frequency.get().clamp(1.0, top / min_factor);
+    let wanted = settings.max_frequency.get();
+    let max_f = if wanted > min_f { wanted.min(top) } else { top };
+    (min_f, max_f.max(min_f * min_factor))
+}
+
+/// Easy Effects' spectrum bands: `smooth_points` log-spaced centres across `range`, each band
+/// reaching halfway (geometrically) to its neighbours, its level the power integrated across the
+/// FFT bins it covers (trapezoids, interpolated at the edges). A band narrower than one bin
+/// takes one bin's worth at its density. Returns `(centre Hz, dB)`, tilted at the centre, with
+/// `NEG_INFINITY` where the capture floor hides every bin.
+fn band_levels(
+    settings: &SpectrumSettings,
+    bins: &[f32],
+    db: &[f32],
+    capture_floor: f32,
+    (min_f, max_f): (f32, f32),
+    tilt_span: [f32; 2],
+) -> Vec<(f32, f32)> {
+    let count = settings.smooth_points.max(2);
+    if bins.len() < 2 || db.len() < bins.len() {
+        return Vec::new();
+    }
+    let bin_width = (bins[1] - bins[0]).max(f32::MIN_POSITIVE);
+    let power: Vec<f64> = db[..bins.len()]
+        .iter()
+        .map(|&m| {
+            if m <= capture_floor {
+                0.0
+            } else {
+                10f64.powf(f64::from(m) / 10.0)
+            }
+        })
+        .collect();
+    // cumulative[k]: the power integrated from bin 0 to bin k, in bin widths.
+    let mut cumulative = vec![0.0; power.len()];
+    for k in 1..power.len() {
+        cumulative[k] = cumulative[k - 1] + 0.5 * (power[k - 1] + power[k]);
+    }
+    let last = power.len() - 1;
+    let integral_to = |frequency: f32| {
+        let x = f64::from(((frequency - bins[0]) / bin_width).clamp(0.0, last as f32));
+        let k = (x as usize).min(last - 1);
+        let t = x - k as f64;
+        let (p0, p1) = (power[k], power[k + 1]);
+        cumulative[k] + p0 * t + 0.5 * (p1 - p0) * t * t
+    };
+
+    let ratio = max_f / min_f;
+    let centers: Vec<f32> = (0..count)
+        .map(|n| min_f * ratio.powf(n as f32 / (count - 1) as f32))
+        .collect();
+    let edge = |n: usize| -> f32 {
+        match n {
+            0 => centers[0] * centers[0] / (centers[0] * centers[1]).sqrt(),
+            n if n == count => {
+                centers[count - 1] * centers[count - 1]
+                    / (centers[count - 2] * centers[count - 1]).sqrt()
+            }
+            n => (centers[n - 1] * centers[n]).sqrt(),
+        }
+    };
+    let tilt = settings.tilt_db.get();
+    centers
+        .iter()
+        .enumerate()
+        .map(|(n, &center)| {
+            let (low, high) = (edge(n), edge(n + 1));
+            let width_bins = f64::from((high - low) / bin_width);
+            let band = (integral_to(high) - integral_to(low)) * (1.0 / width_bins).max(1.0);
+            let level = if band > 0.0 {
+                10.0 * band.log10() as f32 + tilt * tilt_octaves(tilt_span, center)
+            } else {
+                f32::NEG_INFINITY
+            };
+            (center, level)
+        })
+        .collect()
+}
+
+/// Smooth-mode points from `band_levels`, in display order like the per-bin points.
+fn build_band_points_into(
+    out: &mut Vec<[f32; 2]>,
+    settings: &SpectrumSettings,
+    range: (f32, f32),
+    bands: &[(f32, f32)],
+    db_range: (f32, f32),
+) {
+    let x_of = view_x(settings, range);
+    out.extend(bands.iter().filter_map(|&(center, db)| {
+        let y = if db.is_finite() {
+            level(db, db_range)
+        } else {
+            0.0
+        };
+        let point = [x_of(center), y];
+        point.iter().all(|v| v.is_finite()).then_some(point)
+    }));
+    if settings.reverse_frequency {
+        out.reverse();
+    }
+}
+
+/// Easy Effects' automatic level range (spectrum_dsp.cpp, `AutoRange::update`): the bottom
+/// follows the 10th-percentile band, the top the loudest band plus 3 dB; the top rises at once
+/// and falls back over 2 s, the bottom moves over 1.5 s; the span stays at least `min_span`
+/// and inside `floor..=ceiling`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct AutoRange {
+    low: f32,
+    high: f32,
+    ready: bool,
+}
+
+impl AutoRange {
+    const LOW_PERCENTILE: f32 = 0.1;
+    const TOP_HEADROOM_DB: f32 = 3.0;
+    const TOP_RELEASE_S: f32 = 2.0;
+    const BOTTOM_S: f32 = 1.5;
+
+    fn update(
+        &mut self,
+        levels: &mut [f32],
+        dt: f32,
+        floor: f32,
+        ceiling: f32,
+        min_span: f32,
+    ) -> (f32, f32) {
+        let min_span = min_span.clamp(1.0, (ceiling - floor).max(1.0));
+        if !levels.is_empty() {
+            for level in levels.iter_mut() {
+                *level = if level.is_finite() {
+                    level.clamp(floor, ceiling)
+                } else {
+                    floor
+                };
+            }
+            let low_index = (Self::LOW_PERCENTILE * (levels.len() - 1) as f32) as usize;
+            let (_, &mut frame_low, _) = levels.select_nth_unstable_by(low_index, f32::total_cmp);
+            let loudest = levels.iter().copied().fold(floor, f32::max);
+            let frame_high = (loudest + Self::TOP_HEADROOM_DB).clamp(floor, ceiling);
+            if self.ready {
+                let dt = dt.max(0.0);
+                let k_high = (-dt / Self::TOP_RELEASE_S).exp();
+                let k_low = (-dt / Self::BOTTOM_S).exp();
+                self.high = frame_high.max(frame_high + k_high * (self.high - frame_high));
+                self.low = frame_low + k_low * (self.low - frame_low);
+            } else {
+                (self.low, self.high, self.ready) = (frame_low, frame_high, true);
+            }
+        } else if !self.ready {
+            return (floor, ceiling);
+        }
+        let high = self.high.clamp(floor + min_span, ceiling);
+        let low = self.low.min(high - min_span).clamp(floor, high - min_span);
+        (low, high)
+    }
 }
 
 fn view_x(settings: &SpectrumSettings, (min_f, max_f): (f32, f32)) -> impl Fn(f32) -> f32 {
@@ -814,6 +1046,7 @@ mod tests {
     use crate::dsp::{AudioFormat, SampleRate};
     use crate::persistence::settings::VisualConfig;
     use crate::util::Finite;
+    use crate::util::audio::DISPLAY_MIN_HZ;
     use crate::util::audio::{NegativeDb, sine_wave};
     use crate::visuals::registry::{VisualContent, VisualManager};
     use std::rc::Rc;
@@ -897,7 +1130,10 @@ mod tests {
             // A point reads back as the frequency and level drawn there.
             let (frequency, db) = (9_000.0, -40.0);
             let x = view_x(&settings, state.effective_range.unwrap())(frequency);
-            let y = level(db + state.tilt_at(frequency), settings.floor_db.get());
+            let y = level(
+                db + state.tilt_at(frequency),
+                (settings.floor_db.get(), MAX_DB),
+            );
             let turn = state.turn();
             let (x, y) = normalized_to_cartesian(turn.frame(bounds), [x, y]);
             let cursor = turn.to_screen(bounds, Rectangle::new(Point::new(x, y), Size::ZERO));
@@ -1208,9 +1444,103 @@ mod tests {
             &[0.0, f32::NAN, -10.0, f32::INFINITY],
             &[0.0, 0.5, 1.0],
             &[0.0; 4],
+            (SpectrumSettings::default().floor_db.get(), MAX_DB),
         );
 
         assert_eq!(points.len(), 2);
         assert!(points.iter().flatten().all(|value| value.is_finite()));
+    }
+
+    // Bins 0..=n at a 10 Hz spacing, every one at `db`.
+    fn flat_bins(n: usize, db: f32) -> (Vec<f32>, Vec<f32>) {
+        ((0..=n).map(|k| k as f32 * 10.0).collect(), vec![db; n + 1])
+    }
+
+    #[test]
+    fn bands_integrate_power_across_the_bins_they_cover() {
+        let (bins, db) = flat_bins(2400, -40.0);
+        let settings = SpectrumSettings {
+            smooth_points: 50,
+            ..SpectrumSettings::default()
+        };
+        let bands = band_levels(
+            &settings,
+            &bins,
+            &db,
+            -200.0,
+            (20.0, 20_000.0),
+            [10.0, 24_000.0],
+        );
+        assert_eq!(bands.len(), 50);
+        // Log-spaced centres from the range's bottom to its top.
+        assert!((bands[0].0 - 20.0).abs() < 1e-3 && (bands[49].0 - 20_000.0).abs() < 1.0);
+        // A band narrower than one bin holds one bin's worth; a wide one, the sum over its width.
+        assert!(
+            (bands[0].1 - -40.0).abs() < 0.1,
+            "narrow band: {}",
+            bands[0].1
+        );
+        let (low, high) = (
+            (bands[48].0 * bands[49].0).sqrt(),
+            bands[49].0 * bands[49].0 / (bands[48].0 * bands[49].0).sqrt(),
+        );
+        let width_bins = (high - low) / 10.0;
+        let expected = -40.0 + 10.0 * width_bins.log10();
+        assert!(
+            (bands[49].1 - expected).abs() < 0.2,
+            "{} vs {expected}",
+            bands[49].1
+        );
+        // Louder than any single bin: power adds up, unlike a mean of dB values.
+        assert!(bands[49].1 > -40.0 + 10.0);
+    }
+
+    #[test]
+    fn bands_hidden_by_the_capture_floor_read_as_silence() {
+        let (bins, db) = flat_bins(2400, -150.0);
+        let bands = band_levels(
+            &SpectrumSettings::default(),
+            &bins,
+            &db,
+            -120.0,
+            (20.0, 20_000.0),
+            [10.0, 24_000.0],
+        );
+        assert!(bands.iter().all(|&(_, level)| level == f32::NEG_INFINITY));
+    }
+
+    #[test]
+    fn auto_range_follows_the_music_inside_the_limits() {
+        let mut range = AutoRange::default();
+        // Quiet bands around -60 dB, the loudest at -20 dB.
+        let mut levels: Vec<f32> = (0..100)
+            .map(|i| if i == 50 { -20.0 } else { -60.0 })
+            .collect();
+        let (low, high) = range.update(&mut levels.clone(), 0.016, -90.0, 0.0, 30.0);
+        assert_eq!((low, high), (-60.0, -17.0));
+        // The top rises at once...
+        levels[50] = -5.0;
+        let (_, high) = range.update(&mut levels.clone(), 0.016, -90.0, 0.0, 30.0);
+        assert_eq!(high, -2.0);
+        // ...and falls back slowly: after 0.5 s it is still well above the new -17 dB target.
+        levels[50] = -20.0;
+        let mut high = 0.0;
+        for _ in 0..31 {
+            high = range.update(&mut levels.clone(), 0.016, -90.0, 0.0, 30.0).1;
+        }
+        assert!(high > -6.0 && high < -2.0, "{high}");
+    }
+
+    #[test]
+    fn auto_range_keeps_its_minimum_span_and_clamps_to_floor_and_ceiling() {
+        let mut flat = vec![-40.0; 100];
+        let (low, high) = AutoRange::default().update(&mut flat, 0.016, -90.0, 0.0, 30.0);
+        assert!((high - low - 30.0).abs() < 1e-4, "{low}..{high}");
+        let mut silent = vec![f32::NEG_INFINITY; 100];
+        let (low, high) = AutoRange::default().update(&mut silent, 0.016, -90.0, 0.0, 30.0);
+        assert_eq!((low, high), (-90.0, -60.0));
+        let mut loud = vec![10.0; 100];
+        let (low, high) = AutoRange::default().update(&mut loud, 0.016, -90.0, 0.0, 30.0);
+        assert_eq!((low, high), (-30.0, 0.0));
     }
 }

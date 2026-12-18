@@ -20,6 +20,8 @@ use crate::visuals::spectrum::processor::{
 const TIME_CONSTANT_RANGE: SliderRange = SliderRange::new(0.0, 1.0, 0.005);
 const DECAY_RANGE: SliderRange = SliderRange::new(0.0, 120.0, 0.5);
 const BARS_RANGE: SliderRange = SliderRange::new(8.0, 128.0, 1.0);
+const SMOOTH_POINTS_RANGE: SliderRange = SliderRange::new(16.0, 400.0, 4.0);
+const AUTO_SPAN_RANGE: SliderRange = SliderRange::new(6.0, 60.0, 1.0);
 const GAP_RANGE: SliderRange = SliderRange::new(options::BarGap::MIN, options::BarGap::MAX, 0.05);
 
 crate::macros::choice_enum!(pub(in crate::ui) enum AvgMode {
@@ -92,6 +94,9 @@ settings_messages!(pane, settings, value {
     TiltDb(f32) => settings.tilt_db.set(value);
     BarCount(usize) => set(&mut settings.bar_count, value);
     BarGap(f32) => settings.bar_gap.set(value);
+    SmoothPoints(usize) => set(&mut settings.smooth_points, value);
+    AutoRange(bool) => set(&mut settings.auto_range, value);
+    AutoRangeSpan(f32) => settings.auto_range_span_db.set(value);
 });
 
 settings_view! {
@@ -100,6 +105,7 @@ settings_view! {
         let primary = settings.source != Channel::None;
         let secondary = settings.secondary_source != Channel::None;
         let bars = settings.display_mode == SpectrumDisplayMode::Bar;
+        let smooth = settings.display_mode == SpectrumDisplayMode::Smooth;
         let hop_divisor = get_closest_hop_divisor(settings.fft_size.get(), settings.hop_size.get());
         let direction = if settings.reverse_frequency { HighToLow } else { LowToHigh };
 
@@ -131,6 +137,11 @@ settings_view! {
         pick("Averaging", AvgMode::ALL, avg_mode, Averaging);
         averaging;
         slider!("Noise floor", settings.floor_db.get(), DB_FLOOR_RANGE, FloorDb, "{:.0} dB");
+        toggle("Automatic level range", settings.auto_range, AutoRange);
+        settings.auto_range.then(|| slider!(
+            "Minimum span", settings.auto_range_span_db.get(), AUTO_SPAN_RANGE, AutoRangeSpan,
+            "{:.0} dB"
+        ));
         tilt_slider(settings.tilt_db.get(), TiltDb);
     );
     "Analysis" [[
@@ -142,6 +153,8 @@ settings_view! {
     );
     "Details" [[
         bars.then(|| format!("{} bars", settings.bar_count)),
+        smooth.then(|| format!("{} bands", settings.smooth_points)),
+        settings.auto_range.then(|| "Auto range".into()),
         settings.reverse_frequency.then(|| "Reversed".into()),
         (settings.rotation != 0).then(|| quarter_turn_label(settings.rotation)),
         settings.show_grid.then(|| "Grid".into()),
@@ -158,6 +171,10 @@ settings_view! {
         bars.then(|| slider!(
             "Bar gap", settings.bar_gap.get(), GAP_RANGE, BarGap,
             format!("{:.0}%", settings.bar_gap.get() * 100.0)
+        ));
+        smooth.then(|| slider!(
+            "Bands", settings.smooth_points as f32, SMOOTH_POINTS_RANGE,
+            |value| SmoothPoints(value.round() as usize), settings.smooth_points.to_string()
         ));
     );
 }

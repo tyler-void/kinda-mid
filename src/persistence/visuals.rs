@@ -4,7 +4,9 @@
 use super::lossy;
 use crate::domain::visuals::VisualKind;
 use crate::util::Finite;
-use crate::util::audio::{Channel, FftSize, FrequencyScale, NegativeDb, Seconds, WindowKind};
+use crate::util::audio::{
+    Channel, DISPLAY_MIN_HZ, FftSize, FrequencyScale, NegativeDb, Seconds, WindowKind,
+};
 use crate::visuals::options::{
     BarGap, CorrelationMeterMode, CorrelationMeterSide, DotRadius, EighthTurns, MeterMode,
     PeakLabelMode, PianoRollOverlay, ScrollSpeed, SpectrumDisplayMode, SpectrumWeightingMode,
@@ -237,6 +239,14 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
     secondary_weighting_mode: SpectrumWeightingMode = SpectrumWeightingMode::default(),
     bar_count: usize = 64,
     bar_gap: BarGap = BarGap::must(0.16),
+    smooth_points: usize = 100,
+    // Displayed frequency range. A maximum at or below the minimum means up to Nyquist.
+    min_frequency: Finite = Finite::must(DISPLAY_MIN_HZ),
+    max_frequency: Finite = Finite::must(0.0),
+    // Easy Effects' automatic level range: the scale follows the loudest and the quieter bands
+    // between `floor_db` and 0 dB, never narrower than `auto_range_span_db`.
+    auto_range: bool = false,
+    auto_range_span_db: Finite = Finite::must(30.0),
 });
 
 visual_settings!(SpectrogramSettings from SpectrogramConfig {

@@ -19,6 +19,8 @@ const MIN_BAR_COUNT: usize = 4;
 const LINE_THICKNESS: f32 = 1.0;
 const SECONDARY_LINE_THICKNESS: f32 = 0.75;
 const FLOOR_DROP: f32 = LINE_THICKNESS * 0.5 + 1.0;
+// Curve segments drawn between two neighbouring knots of a smooth trace.
+const SMOOTH_SUBDIVISIONS: usize = 6;
 
 #[derive(Debug, Clone)]
 pub struct SpectrumParams {
@@ -54,13 +56,20 @@ impl SpectrumParams {
         let clip = ClipTransform::from_bounds(bounds);
 
         match self.display_mode {
-            SpectrumDisplayMode::Line => self.build_lines(scratch, clip, bounds),
+            SpectrumDisplayMode::Line => self.build_lines(scratch, clip, bounds, false),
+            SpectrumDisplayMode::Smooth => self.build_lines(scratch, clip, bounds, true),
             SpectrumDisplayMode::Bar => self.build_bars(&mut scratch.instances, clip, bounds),
         }
         turn_instances(&mut scratch.instances, self.turn);
     }
 
-    fn build_lines(&self, scratch: &mut GeometryScratch, clip: ClipTransform, bounds: Rectangle) {
+    fn build_lines(
+        &self,
+        scratch: &mut GeometryScratch,
+        clip: ClipTransform,
+        bounds: Rectangle,
+        smooth: bool,
+    ) {
         let pixel_budget = line_point_budget(bounds.width);
         let GeometryScratch {
             instances: vertices,
@@ -70,11 +79,16 @@ impl SpectrumParams {
         } = scratch;
         let baseline = normalized_to_cartesian(bounds, [0.0, 0.0]).1;
         let project = |out: &mut Vec<(f32, f32)>, normalized: &[[f32; 2]]| {
-            out.extend(
-                normalized
-                    .iter()
-                    .map(|&p| normalized_to_cartesian(bounds, p)),
-            );
+            if smooth {
+                let curve = spline(normalized);
+                out.extend(curve.iter().map(|&p| normalized_to_cartesian(bounds, p)));
+            } else {
+                out.extend(
+                    normalized
+                        .iter()
+                        .map(|&p| normalized_to_cartesian(bounds, p)),
+                );
+            }
             decimate_line(out, pixel_budget);
         };
         project(points, &self.normalized_points);
@@ -179,6 +193,43 @@ fn sample_max(pts: &[[f32; 2]], lo: f32, hi: f32) -> f32 {
         .fold(at(lo, start).max(at(hi, hi_index)), f32::max)
 }
 
+/// Threads a Catmull-Rom curve through a smooth trace's band points (the state builds them as
+/// Easy Effects does, and Easy Effects draws them as a spline). Expects points sorted by x; the
+/// curve passes through every point and stays within their x span and 0..=1 in y.
+fn spline(knots: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
+        return Vec::new();
+    };
+    if knots.len() < 3 {
+        return knots.to_vec();
+    }
+
+    let mut out = Vec::with_capacity((knots.len() - 1) * SMOOTH_SUBDIVISIONS + 1);
+    for i in 0..knots.len() - 1 {
+        let p0 = knots[i.saturating_sub(1)];
+        let (p1, p2) = (knots[i], knots[i + 1]);
+        let p3 = knots[(i + 2).min(knots.len() - 1)];
+        for step in 0..SMOOTH_SUBDIVISIONS {
+            let t = step as f32 / SMOOTH_SUBDIVISIONS as f32;
+            let [x, y] = catmull_rom(p0, p1, p2, p3, t);
+            out.push([x.clamp(first[0], last[0]), y.clamp(0.0, 1.0)]);
+        }
+    }
+    out.push(last);
+    out
+}
+
+/// A point on the uniform Catmull-Rom segment from `p1` to `p2`, at `t` in `0..=1`.
+fn catmull_rom(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], t: f32) -> [f32; 2] {
+    let (t2, t3) = (t * t, t * t * t);
+    std::array::from_fn(|k| {
+        0.5 * (2.0 * p1[k]
+            + (p2[k] - p0[k]) * t
+            + (2.0 * p0[k] - 5.0 * p1[k] + 4.0 * p2[k] - p3[k]) * t2
+            + (3.0 * p1[k] - p0[k] - 3.0 * p2[k] + p3[k]) * t3)
+    })
+}
+
 /// Interpolates linearly between the `[x, y]` samples around `x`, holding the end values past
 /// either end. `next` is the first sample at or past `x`.
 pub(super) fn interpolate(
@@ -218,5 +269,27 @@ mod tests {
             let actual = sample_max(&points, lo, hi);
             assert!((actual - expected).abs() < 1.0e-6, "{lo}..{hi}: {actual}");
         }
+    }
+
+    #[test]
+    fn spline_passes_through_every_knot_within_bounds() {
+        let knots = [[0.0, 0.0], [0.05, 1.0], [0.1, 0.0], [0.6, 0.9], [1.0, 0.1]];
+        let curve = spline(&knots);
+        assert_eq!(curve.len(), (knots.len() - 1) * SMOOTH_SUBDIVISIONS + 1);
+        for (i, knot) in knots.iter().enumerate() {
+            assert_eq!(curve[i * SMOOTH_SUBDIVISIONS], *knot, "knot {i}");
+        }
+        assert!(
+            curve
+                .iter()
+                .all(|&[x, y]| (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y))
+        );
+    }
+
+    #[test]
+    fn spline_passes_short_traces_through() {
+        assert!(spline(&[]).is_empty());
+        let two = [[0.0, 0.3], [1.0, 0.6]];
+        assert_eq!(spline(&two), two.to_vec());
     }
 }
