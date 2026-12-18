@@ -1,51 +1,55 @@
 # kinda-mid
 
-Audio meters for Linux that move with the music. A spectrum that looks and
-moves like Easy Effects', an oscilloscope and a stereometer, in one window over
-a lava lamp that the music plays.
+**Audio meters for Linux that move with the music.**
+
+![kinda-mid playing: a smooth pink spectrum over lava-lamp wax, a ridgeline mouth, an oscilloscope and a stereometer](docs/kinda-mid.webp)
+
+A spectrum that looks and moves like Easy Effects', an oscilloscope and a
+stereometer in one window, over a backdrop the music plays: the bass pulses
+lava-lamp wax, the voice speaks through a mouth drawn in ridgelines, and the
+treble catches the light.
 
 kinda-mid began as a fork of [OpenMeters](https://github.com/httpsworldview/openmeters)
-by Maika Namuo, and keeps all of its meters (spectrum, spectrogram, oscilloscope,
-waveform, stereometer, loudness). It took a different taste, so it took a
-different name. See [Credits](#credits).
+by Maika Namuo and keeps all of its meters. See [Credits](#credits).
 
-## What it adds
+## How it moves
+
+Every layer drifts on its own clock; the music only changes how big, bright or
+open it is, through springs and smoothed envelopes, so it stays calm to look at.
+
+| Part of the music | What it does |
+| --- | --- |
+| **Bass** (30-120 Hz) | Lava-lamp wax (or soft Halo lights) swells and merges on every hit; it follows the attacks, so even a held 808 pulses. |
+| **Mids** (250 Hz-4 kHz) | A mouth in ridgelines speaks: the voice's first formant opens the jaw, the second spreads the lips for "ee" or rounds them for "oo". |
+| **Treble** (4-16 kHz) | The surfaces catch light: a few grain specks glint and the wax gets a sheen. |
+
+Each band has its own automatic gain, so it moves the same in a quiet song and a
+loud one.
+
+## The meters
 
 - **Smooth spectrum** modelled on Easy Effects 8.3.3: log-spaced power bands
-  (100 by default, 20 Hz - 20 kHz), drawn as a spline, with an automatic level
+  (100 by default, 20 Hz - 20 kHz) drawn as a spline, with an automatic level
   range that follows the music.
-- **Stacked layout**: the spectrum across the top, the other meters beneath it,
-  and no walls between them. The spectrum's dips sink past its floor, its glow
-  and grid fade out, and the oscilloscope's trace dissolves at its ends.
-- **Lit backdrops** behind the meters, one layer per part of the music. Every
-  layer moves on its own clock; the music only changes how big, bright or bent
-  it is.
-  - *Bass*: soft drifting lights (**Halo**) or metaball wax that swells and
-    merges on the beat (**Lava lamp**).
-  - *Mids*: eight taut strings, each a small spectrum of its own slice of the
-    mids, that leap and spring back.
-  - *Treble*: colourful motes that rise, fade in and twinkle.
-- **Theme options**: a spectrum line colour (`spectrum_line`), and a line width
-  for the spectrum and the oscilloscope.
+- **Stacked layout**: the spectrum across the top, the oscilloscope and
+  stereometer beneath, and no walls between them. Dips sink past the
+  spectrum's floor, its glow and grid fade out, and the scope's trace dissolves
+  at its ends.
+- Everything else from OpenMeters: line and bar spectrum, spectrogram, waveform,
+  loudness (EBU R 128), bar mode, pop-out windows, themes.
 
-Every new option defaults to the original behaviour, so an OpenMeters
+Every new option defaults to OpenMeters' behaviour, so an OpenMeters
 configuration looks the same until you change it.
 
 ## Installation
 
-### Prerequisites
+You need a Linux desktop on Wayland or X11, PipeWire 0.3.77 or newer, and a
+Vulkan (recommended) or OpenGL/EGL driver. Bar mode also needs a Wayland
+compositor with `zwlr_layer_shell_v1`.
 
-1. A graphical Linux session on X11 or Wayland.
-2. PipeWire 0.3.77 or newer, installed and running.
-3. A Vulkan or OpenGL/EGL driver stack. **Vulkan is recommended.**
-
-Bar mode additionally requires a Wayland compositor that exposes
-`zwlr_layer_shell_v1`.
-
-### Build from source
-
-Install a Rust toolchain with [rustup](https://rustup.rs/) (the version in
-`Cargo.toml`'s `rust-version`), plus `clang`, `pkgconf` and the PipeWire headers.
+Build from source with a Rust toolchain from [rustup](https://rustup.rs/) (the
+version in `Cargo.toml`'s `rust-version`), plus `clang`, `pkgconf` and the PipeWire
+headers:
 
 ```bash
 git clone https://github.com/tyler-void/kinda-mid
@@ -54,49 +58,53 @@ cargo build --release
 ./target/release/kinda-mid
 ```
 
-On Arch, a PKGBUILD lives in the author's dotfiles
-(`btw-arch-dots/pkgbuilds/kinda-mid`).
-
 ## Configuration
 
 Settings live in `$XDG_CONFIG_HOME/kinda-mid/` (default `~/.config/kinda-mid/`)
-as `settings.json` and `themes/*.json`. Both can be edited by hand and reload
-while kinda-mid runs. On the first start, an existing `~/.config/openmeters/` is
-copied over; the original is left alone.
+as `settings.json` and `themes/*.json`; both reload while kinda-mid runs. On the
+first start, an existing `~/.config/openmeters/` is copied over and left alone.
+Right-click a meter for its settings; Ctrl+Shift+H opens the configuration page.
 
-Useful keys:
+The look in the animation:
 
-- `main_window.layout`: `row` or `stacked`; `main_window.spectrum_share`: the
-  spectrum's share of the height in percent (20-85).
+```json
+{
+  "main_window": { "layout": "stacked", "spectrum_share": 60, "backdrop": "lava" },
+  "visuals": {
+    "width_basis": { "oscilloscope": 1150, "stereometer": 570 },
+    "modules": {
+      "spectrum": { "config": {
+        "display_mode": "smooth", "min_frequency": 20, "max_frequency": 20000,
+        "auto_range": true, "line_width": 1.5
+      } }
+    }
+  }
+}
+```
+
 - `main_window.backdrop`: `plain`, `halo` or `lava`.
-- `visuals.width_basis`: pixel-scale weights for the panes in a row; each is
-  floored at its meter's minimum width, so use values like 1150 and 570, not 3
-  and 1.
-- Spectrum: `display_mode: smooth`, `smooth_points`, `min_frequency`,
-  `max_frequency`, `auto_range`, `auto_range_span_db`, `line_width`.
-- Theme: `spectrum_line` (for example `"#F5C2E7"`).
+- `visuals.width_basis` values are pixel-scale weights, each floored at its
+  meter's minimum width: use values like 1150 and 570, not 3 and 1.
+- Theme: `spectrum_line` sets the spectrum's line colour (for example
+  `"#F5C2E7"`).
 
 Values outside the GUI's ranges are accepted; unknown keys are logged and
 dropped. To reset, delete `settings.json` while kinda-mid is closed.
 
-### Forcing a renderer
-
-```bash
-WGPU_BACKEND=gl kinda-mid                        # OpenGL
-WGPU_BACKEND=vulkan kinda-mid                    # Vulkan
-LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl kinda-mid # Mesa llvmpipe
-```
+To force a renderer: `WGPU_BACKEND=vulkan kinda-mid`, `WGPU_BACKEND=gl kinda-mid`,
+or `LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl kinda-mid` for Mesa's llvmpipe.
 
 ## Credits
 
 **kinda-mid is built on [OpenMeters](https://github.com/httpsworldview/openmeters)
-by Maika Namuo**: its audio capture, analysis, meters and interface are
+by Maika Namuo.** Its audio capture, analysis, meters and interface are
 OpenMeters' work, and its source files keep their original copyright notices.
 If you like the meters themselves, go star OpenMeters.
 
-The backdrop's lights, grain and colours come from the author's own
-[daily-drip](https://github.com/tyler-void) design, and the Smooth spectrum
-follows [Easy Effects](https://github.com/wwmm/easyeffects).
+The Smooth spectrum follows [Easy Effects](https://github.com/wwmm/easyeffects).
+The backdrop's lights, grain and Catppuccin Mocha colours come from the author's
+own designs, and its ridgelines are a nod to Joy Division's *Unknown Pleasures*
+and the CP 1919 pulsar plot.
 
 OpenMeters' own credits, which kinda-mid inherits:
 
