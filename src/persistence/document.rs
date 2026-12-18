@@ -120,7 +120,7 @@ impl<T: Stored> Document<T> {
             let (sender, requests) = mpsc::channel();
             let file = Arc::clone(&self.file);
             match thread::Builder::new()
-                .name("openmeters-saver".into())
+                .name("kinda-mid-saver".into())
                 .spawn(move || save_loop(&file, &requests))
             {
                 Ok(join) => self.saver = Some((sender, join)),

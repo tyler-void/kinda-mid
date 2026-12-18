@@ -42,7 +42,7 @@ fn theme(background: Color) -> Theme {
         warning: ACCENT_SUCCESS,
         danger: ACCENT_DANGER,
     };
-    Theme::custom_with_fn("OpenMeters Monochrome", colors, |base| {
+    Theme::custom_with_fn("kinda-mid Monochrome", colors, |base| {
         let mut extended = Extended::generate(base);
         extended.background.weak = extended.background.neutral;
         extended

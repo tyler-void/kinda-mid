@@ -19,9 +19,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: OpenMeters version
+      label: kinda-mid version
       description: Release version, package version, or commit hash.
-      placeholder: "v1.7.1, openmeters-git r123, 858612a"
+      placeholder: "v1.7.1, kinda-mid-git r123, 858612a"
     validations:
       required: true
   - type: textarea
@@ -65,7 +65,7 @@ body:
     id: logs
     attributes:
       label: Logs or crash output
-      description: If useful, run with RUST_LOG=openmeters=debug.
+      description: If useful, run with RUST_LOG=kinda_mid=debug.
       render: shell
   - type: textarea
     id: extra

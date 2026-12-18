@@ -1,4 +1,4 @@
-name: openmeters
+name: kinda-mid
 arch: amd64
 platform: linux
 version: ${VERSION}
@@ -12,7 +12,7 @@ description: |
   LUFS/RMS/true-peak loudness, spectrogram with spectral reassignment,
   spectrum analyzer, oscilloscope, stereometer, and waveform views.
 vendor: httpsworldview
-homepage: https://github.com/httpsworldview/openmeters
+homepage: https://github.com/tyler-void/kinda-mid
 license: GPL-3.0-or-later
 
 # Debian family
@@ -62,32 +62,32 @@ rpm:
   compression: zstd
 
 contents:
-  - src: ../target/release/openmeters
-    dst: /usr/bin/openmeters
+  - src: ../target/release/kinda-mid
+    dst: /usr/bin/kinda-mid
     file_info:
       mode: 0755
 
-  - src: ../misc/openmeters.desktop
-    dst: /usr/share/applications/openmeters.desktop
+  - src: ../misc/kinda-mid.desktop
+    dst: /usr/share/applications/kinda-mid.desktop
     file_info:
       mode: 0644
 
-  - src: ../misc/openmeters.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/openmeters.svg
+  - src: ../misc/kinda-mid.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/kinda-mid.svg
     file_info:
       mode: 0644
 
   - src: ../LICENSE
-    dst: /usr/share/licenses/openmeters/LICENSE
+    dst: /usr/share/licenses/kinda-mid/LICENSE
     file_info:
       mode: 0644
 
   - src: ../docs/licenses/iced_widget_pane_grid.md
-    dst: /usr/share/licenses/openmeters/iced_widget_pane_grid.md
+    dst: /usr/share/licenses/kinda-mid/iced_widget_pane_grid.md
     file_info:
       mode: 0644
 
   - src: copyright
-    dst: /usr/share/doc/openmeters/copyright
+    dst: /usr/share/doc/kinda-mid/copyright
     file_info:
       mode: 0644

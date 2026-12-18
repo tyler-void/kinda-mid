@@ -20,7 +20,7 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, QueueHandle};
 
-pub(super) const APP_ID: &str = "openmeters-ui";
+pub(super) const APP_ID: &str = "kinda-mid";
 const WINDOW_MIN_SIZE: Size = Size::new(200.0, 150.0);
 const TOOL_WINDOW_SIZE: Size = Size::new(480.0, 600.0);
 
@@ -304,10 +304,10 @@ impl UiApp {
 
     pub(super) fn title(&self, window_id: window::Id) -> String {
         match self.window(window_id) {
-            AppWindow::Config => "Configuration - OpenMeters".into(),
-            AppWindow::Settings(panel) => format!("{} settings - OpenMeters", panel.kind().label()),
-            AppWindow::Popout(popout) => format!("{} - OpenMeters", popout.kind().label()),
-            AppWindow::Main | AppWindow::Unknown => "OpenMeters".into(),
+            AppWindow::Config => "Configuration - kinda-mid".into(),
+            AppWindow::Settings(panel) => format!("{} settings - kinda-mid", panel.kind().label()),
+            AppWindow::Popout(popout) => format!("{} - kinda-mid", popout.kind().label()),
+            AppWindow::Main | AppWindow::Unknown => "kinda-mid".into(),
         }
     }
 

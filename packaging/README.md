@@ -1,9 +1,9 @@
 # Packaging
 
 Mostly everything needed to produce distribution packages for
-OpenMeters is contained within this directory.
+kinda-mid is contained within this directory.
 
-Arch users are served by the AUR (`openmeters-git`), so `.pkg.tar.zst`
+Arch users are served by the AUR (`kinda-mid-git`), so `.pkg.tar.zst`
 is not built here.
 
 ## Requirements
@@ -30,9 +30,9 @@ cd packaging
 
 make check        # print the package ABI/dependency floor
 make MAX_GLIBC_VERSION=2.39 check
-make tarball      # dist/openmeters-<version>-x86_64-linux-gnu.tar.xz
-make deb          # dist/openmeters_<version>-0_amd64.deb
-make rpm          # dist/openmeters-<version>-0.x86_64.rpm
+make tarball      # dist/kinda-mid-<version>-x86_64-linux-gnu.tar.xz
+make deb          # dist/kinda-mid_<version>-0_amd64.deb
+make rpm          # dist/kinda-mid-<version>-0.x86_64.rpm
 make RELEASE=1 all # rebuild example
 make all          # all of the above, plus SHA256SUMS
 make clean        # wipe dist/
@@ -50,10 +50,10 @@ glibc floor.
 
 ```
 dist/
-  openmeters-<version>-x86_64-linux-gnu/      staging tree for the tarball
-  openmeters-<version>-x86_64-linux-gnu.tar.xz
-  openmeters_<version>-<release>_amd64.deb
-  openmeters-<version>-<release>.x86_64.rpm
+  kinda-mid-<version>-x86_64-linux-gnu/      staging tree for the tarball
+  kinda-mid-<version>-x86_64-linux-gnu.tar.xz
+  kinda-mid_<version>-<release>_amd64.deb
+  kinda-mid-<version>-<release>.x86_64.rpm
   SHA256SUMS
 ```
 
@@ -82,13 +82,13 @@ may not appear in `readelf -d` output.
 ## Tarball layout
 
 ```
-openmeters-<version>-x86_64-linux-gnu/
-  bin/openmeters
-  share/applications/openmeters.desktop
-  share/icons/hicolor/scalable/apps/openmeters.svg
-  share/doc/openmeters/copyright
-  share/licenses/openmeters/LICENSE
-  share/licenses/openmeters/iced_widget_pane_grid.md
+kinda-mid-<version>-x86_64-linux-gnu/
+  bin/kinda-mid
+  share/applications/kinda-mid.desktop
+  share/icons/hicolor/scalable/apps/kinda-mid.svg
+  share/doc/kinda-mid/copyright
+  share/licenses/kinda-mid/LICENSE
+  share/licenses/kinda-mid/iced_widget_pane_grid.md
   LICENSE
   README.md
 ```

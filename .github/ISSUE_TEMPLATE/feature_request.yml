@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a focused improvement to OpenMeters.
+description: Suggest a focused improvement to kinda-mid.
 title: "feat: "
 labels: ["enhancement"]
 body:
@@ -21,7 +21,7 @@ body:
     id: proposal
     attributes:
       label: Proposed behavior
-      description: What should OpenMeters do differently?
+      description: What should kinda-mid do differently?
     validations:
       required: true
   - type: textarea

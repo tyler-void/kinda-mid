@@ -11,17 +11,17 @@ MAX_GLIBC_VERSION ?=
 TRIPLE := $(shell rustc -vV 2>/dev/null | awk '/^host:/ {sub(/unknown-/,""); print $$2}')
 
 DIST := $(REPO_ROOT)/dist
-STAGE := $(DIST)/openmeters-$(VERSION)-$(TRIPLE)
-RELEASE_BIN := $(REPO_ROOT)/target/release/openmeters
+STAGE := $(DIST)/kinda-mid-$(VERSION)-$(TRIPLE)
+RELEASE_BIN := $(REPO_ROOT)/target/release/kinda-mid
 override GLIBC_VERSION := $(shell \
 	objdump -T $(RELEASE_BIN) 2>/dev/null \
 	| awk 'match($$0,/GLIBC_[0-9]+([.][0-9]+)*/) { print substr($$0, RSTART + 6, RLENGTH - 6) }' \
 	| sort -Vu \
 	| tail -n 1)
 
-TARBALL := $(DIST)/openmeters-$(VERSION)-$(TRIPLE).tar.xz
-DEB     := $(DIST)/openmeters_$(VERSION)-$(RELEASE)_amd64.deb
-RPM     := $(DIST)/openmeters-$(VERSION)-$(RELEASE).x86_64.rpm
+TARBALL := $(DIST)/kinda-mid-$(VERSION)-$(TRIPLE).tar.xz
+DEB     := $(DIST)/kinda-mid_$(VERSION)-$(RELEASE)_amd64.deb
+RPM     := $(DIST)/kinda-mid-$(VERSION)-$(RELEASE).x86_64.rpm
 
 SOURCE_DATE_EPOCH ?= $(shell git -C $(REPO_ROOT) log -1 --pretty=%ct 2>/dev/null)
 
@@ -51,7 +51,7 @@ check:
 			exit 1; \
 		fi; \
 	fi
-	@echo "==> openmeters $(VERSION) $(TRIPLE), glibc >= $(GLIBC_VERSION), PipeWire >= $(MIN_PIPEWIRE_VERSION)"
+	@echo "==> kinda-mid $(VERSION) $(TRIPLE), glibc >= $(GLIBC_VERSION), PipeWire >= $(MIN_PIPEWIRE_VERSION)"
 
 nfpm-check: check
 	@command -v nfpm >/dev/null || { echo "missing nfpm; install https://nfpm.goreleaser.com/" >&2; exit 1; }
@@ -62,15 +62,15 @@ $(DIST):
 # Tarball
 tarball: check | $(DIST)
 	rm -rf $(STAGE)
-	install -Dm0755 $(RELEASE_BIN)                         $(STAGE)/bin/openmeters
-	install -Dm0644 $(REPO_ROOT)/misc/openmeters.desktop   $(STAGE)/share/applications/openmeters.desktop
-	install -Dm0644 $(REPO_ROOT)/misc/openmeters.svg       $(STAGE)/share/icons/hicolor/scalable/apps/openmeters.svg
+	install -Dm0755 $(RELEASE_BIN)                         $(STAGE)/bin/kinda-mid
+	install -Dm0644 $(REPO_ROOT)/misc/kinda-mid.desktop   $(STAGE)/share/applications/kinda-mid.desktop
+	install -Dm0644 $(REPO_ROOT)/misc/kinda-mid.svg       $(STAGE)/share/icons/hicolor/scalable/apps/kinda-mid.svg
 	install -Dm0644 $(REPO_ROOT)/LICENSE                   $(STAGE)/LICENSE
-	install -Dm0644 $(REPO_ROOT)/packaging/copyright       $(STAGE)/share/doc/openmeters/copyright
-	install -Dm0644 $(REPO_ROOT)/LICENSE                   $(STAGE)/share/licenses/openmeters/LICENSE
-	install -Dm0644 $(REPO_ROOT)/docs/licenses/iced_widget_pane_grid.md $(STAGE)/share/licenses/openmeters/iced_widget_pane_grid.md
+	install -Dm0644 $(REPO_ROOT)/packaging/copyright       $(STAGE)/share/doc/kinda-mid/copyright
+	install -Dm0644 $(REPO_ROOT)/LICENSE                   $(STAGE)/share/licenses/kinda-mid/LICENSE
+	install -Dm0644 $(REPO_ROOT)/docs/licenses/iced_widget_pane_grid.md $(STAGE)/share/licenses/kinda-mid/iced_widget_pane_grid.md
 	install -Dm0644 $(REPO_ROOT)/README.md                 $(STAGE)/README.md
-	tar $(TAR_REPRO_FLAGS) -cJf $(TARBALL) -C $(DIST) openmeters-$(VERSION)-$(TRIPLE)
+	tar $(TAR_REPRO_FLAGS) -cJf $(TARBALL) -C $(DIST) kinda-mid-$(VERSION)-$(TRIPLE)
 	@echo "==> $(TARBALL)"
 
 # nfpm (deb / rpm)

@@ -10,6 +10,7 @@ use super::{
 use crate::util::{Notifier, set_if_changed};
 use std::{
     cell::{Ref, RefCell},
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -17,12 +18,42 @@ use tracing::warn;
 
 fn config_dir() -> PathBuf {
     // XDG: an empty or relative value is invalid and means unset.
-    std::env::var_os("XDG_CONFIG_HOME")
+    let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("openmeters")
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("kinda-mid");
+    adopt_openmeters_config(&base.join("openmeters"), &dir);
+    dir
+}
+
+// kinda-mid began as a fork of OpenMeters: on the first start, copy its settings and themes
+// over so nothing is lost. The OpenMeters folder is left as it was.
+fn adopt_openmeters_config(old: &Path, new: &Path) {
+    fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let target = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_tree(&entry.path(), &target)?;
+            } else {
+                fs::copy(entry.path(), target)?;
+            }
+        }
+        Ok(())
+    }
+    if new.exists() || !old.is_dir() {
+        return;
+    }
+    match copy_tree(old, new) {
+        Ok(()) => tracing::info!("copied OpenMeters settings from {}", old.display()),
+        Err(error) => warn!(
+            "could not copy OpenMeters settings from {}: {error}",
+            old.display()
+        ),
+    }
 }
 
 #[derive(Clone)]
@@ -270,10 +301,35 @@ impl SettingsHandle {
 mod tests {
     use super::*;
     use crate::persistence::{document::Stored, schema::VisualFrameRate};
-    use std::fs;
 
     fn json(path: &Path) -> serde_json::Value {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn openmeters_settings_are_copied_once_and_never_overwrite() {
+        let base = tempfile::tempdir().unwrap();
+        let (old, new) = (
+            base.path().join("openmeters"),
+            base.path().join("kinda-mid"),
+        );
+        fs::create_dir_all(old.join("themes")).unwrap();
+        fs::write(old.join("settings.json"), b"{\"decorations\":true}").unwrap();
+        fs::write(old.join("themes/pink.json"), b"{}").unwrap();
+        adopt_openmeters_config(&old, &new);
+        assert_eq!(
+            fs::read(new.join("settings.json")).unwrap(),
+            b"{\"decorations\":true}"
+        );
+        assert!(new.join("themes/pink.json").is_file());
+        assert!(old.join("settings.json").is_file(), "the old folder stays");
+        // Once kinda-mid has its own folder, OpenMeters' is never copied again.
+        fs::write(old.join("settings.json"), b"{}").unwrap();
+        adopt_openmeters_config(&old, &new);
+        assert_eq!(
+            fs::read(new.join("settings.json")).unwrap(),
+            b"{\"decorations\":true}"
+        );
     }
 
     fn theme_file(path: &Path) -> ThemeFile {
@@ -308,7 +364,7 @@ mod tests {
         // An edit that changes nothing starts no theme.
         manager.edit_theme(|theme| theme.background = None);
         assert_eq!(active(&manager), None);
-        manager.edit_theme(|theme| theme.author = Some("OpenMeters".into()));
+        manager.edit_theme(|theme| theme.author = Some("kinda-mid".into()));
         assert_eq!(active(&manager), Some("default-custom-2"));
         assert_eq!(&theme_file(&path), manager.theme());
         assert!(!theme_changed(&mut manager));
@@ -324,7 +380,7 @@ mod tests {
         assert!(manager.file_changes.receiver().try_recv().is_ok());
         assert!(theme_changed(&mut manager));
         assert_eq!(manager.theme().name.as_deref(), Some("External"));
-        assert_eq!(manager.theme().author.as_deref(), Some("OpenMeters"));
+        assert_eq!(manager.theme().author.as_deref(), Some("kinda-mid"));
         assert!(!theme_changed(&mut manager));
 
         // Edits never replace invalid contents; they stay until fixed or removed.

@@ -20,7 +20,7 @@ use ui::UiConfig;
 
 fn main() -> ExitCode {
     let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("openmeters=info"));
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("kinda_mid=info"));
     if let Err(err) = fmt()
         .with_env_filter(env_filter)
         .with_target(false)
@@ -29,7 +29,7 @@ fn main() -> ExitCode {
     {
         eprintln!("[telemetry] failed to initialise tracing subscriber: {err}");
     }
-    info!("OpenMeters starting up");
+    info!("kinda-mid starting up");
 
     let settings_handle = SettingsHandle::load_and_watch();
     let capture_config = settings_handle.borrow().data.capture_config();

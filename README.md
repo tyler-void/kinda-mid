@@ -1,287 +1,104 @@
-# OpenMeters
+# kinda-mid
 
-![Demo GIF](https://github.com/user-attachments/assets/36fda58f-fe6c-4617-9a7a-ce413c1e925e)
+Audio meters for Linux that move with the music. A spectrum that looks and
+moves like Easy Effects', an oscilloscope and a stereometer, in one window over
+a lava lamp that the music plays.
 
-Fast and professional audio metering for Linux.
+kinda-mid began as a fork of [OpenMeters](https://github.com/httpsworldview/openmeters)
+by Maika Namuo, and keeps all of its meters (spectrum, spectrogram, oscilloscope,
+waveform, stereometer, loudness). It took a different taste, so it took a
+different name. See [Credits](#credits).
 
-## Features
+## What it adds
 
-Everything below describes behavior implemented thus far. If you have
-ideas for the next thing OpenMeters should do, please feel free to
-open an issue or pull request.
+- **Smooth spectrum** modelled on Easy Effects 8.3.3: log-spaced power bands
+  (100 by default, 20 Hz - 20 kHz), drawn as a spline, with an automatic level
+  range that follows the music.
+- **Stacked layout**: the spectrum across the top, the other meters beneath it,
+  and no walls between them. The spectrum's dips sink past its floor, its glow
+  and grid fade out, and the oscilloscope's trace dissolves at its ends.
+- **Lit backdrops** behind the meters, one layer per part of the music. Every
+  layer moves on its own clock; the music only changes how big, bright or bent
+  it is.
+  - *Bass*: soft drifting lights (**Halo**) or metaball wax that swells and
+    merges on the beat (**Lava lamp**).
+  - *Mids*: eight taut strings, each a small spectrum of its own slice of the
+    mids, that leap and spring back.
+  - *Treble*: colourful motes that rise, fade in and twinkle.
+- **Theme options**: a spectrum line colour (`spectrum_line`), and a line width
+  for the spectrum and the oscilloscope.
 
-### General
-
-- PipeWire audio capture
-  - Per-application capture.
-  - Direct device/default-sink capture with negotiated layouts of up
-    to eight channels.
-- Windowing
-  - Normal desktop windows on X11 or Wayland.
-  - Wayland layer-shell "bar mode" when the compositor exposes
-    `zwlr_layer_shell_v1`, anchored to the top or bottom of a given
-    monitor.
-  - Pop-out windows for individual visuals.
-  - Configurable 30, 60, 120 FPS, or vertical-synced frame cadence.
-  - Window decoration toggle.
-- Appearance and persistence
-  - Configurable RGBA background color.
-  - Editable JSON settings with lossy loading for unknown or invalid
-    fields.
-  - User themes.
-  - Hot-reload for configurations and themes.
-
-### Visuals
-
-- **Loudness**
-  - BS.1770-5 K-weighted short-term, momentary, and integrated modes.
-  - True Peak meter mode.
-  - Fast and slow K-weighted RMS dB meter modes.
-- **Oscilloscope**
-  - Selectable left, right, mid/mono, side, or `none` channel traces.
-  - Selectable trigger source, including channel-dependent triggering
-    for independently stable traces.
-  - A stable waveform trigger that uses autocorrelation period
-    estimation and waveform template correlation. (Often referred to
-    as "pitch-following" or "phase-locking" in other applications.)
-  - Selectable cycle count in stable trigger mode.
-  - Zero-crossing trigger for traditional scope behavior.
-- **Spectrogram**
-  - Selectable source: left, right, mid/mono (default), side, or none.
-  - A multitude of window types, lengths, and hop sizes.
-  - Classic STFT rendering.
-  - Time-frequency reassignment (Similar to Wavecandy's "Enhanced
-    frequency" mode, or MiniMeters' "Sharper" mode.)
-  - Click-and-hold crosshair with frequency, note, and time tooltip.
-  - Piano-roll overlay.
-  - Loop mode: overwrites the oldest columns instead of scrolling. A
-    more static, less distracting view.
-  - Frequency-axis zoom and pan.
-  - ERB, logarithmic, and linear frequency scales.
-  - Adjustable color map, stop positions, and stop spreads.
-- **Spectrum analyzer**
-  - A multitude of window types, lengths, and hop sizes.
-  - Selectable primary and secondary source: left, right, mid, side,
-    or none.
-  - Raw or IEC 61672-1 A-weighted display.
-  - Adjustable spectral tilt in dB per octave.
-  - Peak label with frequency, note, and level.
-  - Click-and-hold crosshair with frequency, note, and level tooltip.
-  - No averaging, exponential averaging, or peak hold.
-  - ERB, logarithmic, and linear frequency scales.
-  - Line or bar display with adjustable color map.
-- **Stereometer**
-  - L/R vector display in Lissajous or dot-cloud modes.
-  - Frequency-band dot-cloud mode with low/mid/high bands.
-  - Single-band or low/mid/high phase-correlation meter.
-  - Adjustable correlation window.
-  - Adjustable dot-cloud scale, rotation, channel flip, unipolar fold,
-    dot size, and grid.
-- **Waveform**
-  - Selectable left, right, mid/mono, side, or `none` channel lanes.
-  - Adjustable scroll speed.
-  - Loop mode, as in the spectrogram.
-  - Optional low/mid/high band-level history overlay, clipped out at
-    the history floor.
-  - Color by low/mid/high band balance, loudness, or a static color.
+Every new option defaults to the original behaviour, so an OpenMeters
+configuration looks the same until you change it.
 
 ## Installation
 
 ### Prerequisites
 
-OpenMeters requires:
-
 1. A graphical Linux session on X11 or Wayland.
 2. PipeWire 0.3.77 or newer, installed and running.
-3. A compatible Vulkan or OpenGL/EGL driver stack. Mesa's llvmpipe can
-   provide CPU rendering when hardware rendering is
-   unavailable. **Vulkan is recommended.**
-4. For pre-built release artifacts: x86_64 GNU/Linux with `glibc` >=
-   v2.39. The release workflow builds these artifacts in Ubuntu 24.04.
+3. A Vulkan or OpenGL/EGL driver stack. **Vulkan is recommended.**
 
-Normal application windows are available on both X11 and Wayland. Bar
-mode additionally requires a Wayland compositor that exposes
+Bar mode additionally requires a Wayland compositor that exposes
 `zwlr_layer_shell_v1`.
 
-### Arch Linux
+### Build from source
 
-Install `openmeters` or `openmeters-git` from the AUR:
-
-```bash
-yay -S openmeters      # stable
-yay -S openmeters-git  # development
-```
-
-> [!NOTE] 
-> The stable `openmeters` AUR package is maintained by
-> [Zorbatron](https://aur.archlinux.org/account/Zorbatron) with my
-> permission. Massive thanks!
-
-### Debian and Fedora
-
-Download the latest `.deb` or `.rpm` package from [GitHub
-Releases](https://github.com/httpsworldview/openmeters/releases).
-
-### NixOS
-
-OpenMeters is available in `nixpkgs` thanks to
-[@magnetophon](https://github.com/magnetophon) and
-[@bitbloxhub](https://github.com/bitbloxhub). Add it to your nix
-config with:
+Install a Rust toolchain with [rustup](https://rustup.rs/) (the version in
+`Cargo.toml`'s `rust-version`), plus `clang`, `pkgconf` and the PipeWire headers.
 
 ```bash
-nix profile add nixpkgs#openmeters
+git clone https://github.com/tyler-void/kinda-mid
+cd kinda-mid
+cargo build --release
+./target/release/kinda-mid
 ```
 
-### Other distributions
-
-Tarballs are available under tagged releases, or you can build
-OpenMeters from source. I cannot guarantee OpenMeters will work on
-every distribution, although it is designed to stay fairly
-distro-agnostic. If you have trouble getting it running, please open
-an issue and I will try to help.
-
-### Building from source
-
-1. Install a Rust toolchain, a C toolchain, `pkg-config`, `libclang`,
-   and native development packages for PipeWire, Wayland/X11,
-   xkbcommon, fontconfig/freetype, and the Vulkan loader/development
-   headers. PipeWire/SPA development headers must be from PipeWire
-   0.3.77 or newer. The recommended way to install Rust is
-   [rustup](https://rustup.rs/). OpenMeters currently requires the
-   Rust version declared in `Cargo.toml` or newer.
-2. Clone the repository:
-
-   ```bash
-   git clone https://github.com/httpsworldview/openmeters/
-   cd openmeters
-   ```
-
-3. Build and run the release binary:
-
-   ```bash
-   cargo build --release
-   ./target/release/openmeters
-   ```
-
-   Or run it directly through Cargo:
-
-   ```bash
-   cargo run --release
-   ```
-
-#### Packaging
-
-See [`packaging/`](./packaging/) for instructions on building Debian,
-Fedora, and tarball artifacts. If you would like to package OpenMeters
-for your distribution and run into any problems, please feel free to
-reach out via E-Mail.
-
-## Usage and key bindings
-
-### Global
-
-| Binding | Action |
-| --- | --- |
-| `ctrl+shift+h` | Show/hide the configuration window; while open, drag visuals to rearrange them. |
-| right click on a visual | Open that visual's settings window. |
-| `p` | Pause or resume meter updates. |
-| `q` twice | Quit the application. |
-| `ctrl+space` | Pop out the hovered visual, or dock the focused pop-out. |
-
-### Spectrogram
-
-| Binding | Action |
-| --- | --- |
-| left click+hold | Show the crosshair and frequency/note/time tooltip; highlight the corresponding piano key in yellow. |
-| `ctrl+scroll up/down` | Zoom the frequency axis. |
-| `middle click+drag` or `ctrl+left click+drag` | Pan the frequency axis while zoomed in. |
-
-### Spectrum analyzer
-
-| Binding | Action |
-| --- | --- |
-| left click+hold | Show the crosshair and frequency/note/level tooltip; hold the traces' peaks. |
-
-### Loudness
-
-| Binding | Action |
-| --- | --- |
-| double click | Reset LUFS Integrated and its loudness range. |
+On Arch, a PKGBUILD lives in the author's dotfiles
+(`btw-arch-dots/pkgbuilds/kinda-mid`).
 
 ## Configuration
 
-Settings are stored in `$XDG_CONFIG_HOME/openmeters/` (default
-`~/.config/openmeters/`) as `settings.json` and `themes/*.json`. Both
-can be edited by hand and reload while OpenMeters runs.
+Settings live in `$XDG_CONFIG_HOME/kinda-mid/` (default `~/.config/kinda-mid/`)
+as `settings.json` and `themes/*.json`. Both can be edited by hand and reload
+while kinda-mid runs. On the first start, an existing `~/.config/openmeters/` is
+copied over; the original is left alone.
 
-- Values outside the GUI's ranges are accepted. Unknown keys are
-  logged and dropped; invalid or out-of-range values are logged and
-  replaced with defaults.
-- Files with invalid JSON syntax are ignored. Changing a setting in
-  the GUI overwrites an invalid `settings.json`; an invalid theme is
-  only overwritten by saving a theme under its name.
-- Edited window sizes apply when that window next opens; bar height
-  applies immediately.
-- To reset, delete `settings.json` while OpenMeters is closed.
+Useful keys:
 
-### Theming
+- `main_window.layout`: `row` or `stacked`; `main_window.spectrum_share`: the
+  spectrum's share of the height in percent (20-85).
+- `main_window.backdrop`: `plain`, `halo` or `lava`.
+- `visuals.width_basis`: pixel-scale weights for the panes in a row; each is
+  floored at its meter's minimum width, so use values like 1150 and 570, not 3
+  and 1.
+- Spectrum: `display_mode: smooth`, `smooth_points`, `min_frequency`,
+  `max_frequency`, `auto_range`, `auto_range_span_db`, `line_width`.
+- Theme: `spectrum_line` (for example `"#F5C2E7"`).
 
-Create and switch themes in the **Appearance** section of the
-configuration page. To share a theme, share its JSON file.
+Values outside the GUI's ranges are accepted; unknown keys are logged and
+dropped. To reset, delete `settings.json` while kinda-mid is closed.
 
-## Frequently Asked Questions
-
-Q: **Will you support Windows or macOS?**
-
-A: My answer has flip-flopped between yes, no, and maybe over time,
-and right now it remains a strong *maybe*. I've used Linux for most of
-my life; thus I am not confident in my ability to maintain reliable
-support for either platform. I do not own a Windows or Mac machine;
-therefore, my capacity for support is limited to virtual
-environments. The DSP code will run anywhere; the audio back-end and
-some of the UI are Linux-specific. Demand for either platform would
-sway my focus in that direction.
-
-Q: **How do I force OpenGL, Vulkan, or software rendering?**
-
-A: Selection is automatic by default. To override it for one launch:
+### Forcing a renderer
 
 ```bash
-WGPU_BACKEND=gl openmeters                        # OpenGL
-WGPU_BACKEND=vulkan openmeters                    # Vulkan
-LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl openmeters # Mesa llvmpipe
+WGPU_BACKEND=gl kinda-mid                        # OpenGL
+WGPU_BACKEND=vulkan kinda-mid                    # Vulkan
+LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl kinda-mid # Mesa llvmpipe
 ```
-
-Window transparency is not guaranteed to work across driver/window
-managers/compositors or any arbitrary combination of the
-three. Software rendering requires Mesa's EGL and software drivers and
-can be much slower. If another EGL vendor is selected, also set
-`__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`
-using your distribution's Mesa vendor file path.
-
-Q: **Why is OpenMeters' FFT size about twice the value shown in
-MiniMeters or Wave Candy?**
-
-A: OpenMeters labels FFT/window size by the number of input samples
-used. MiniMeters and Wave Candy instead label the visible
-positive-frequency bins, which represent roughly half the FFT for
-real-valued audio. To match settings, use approximately twice their
-displayed band count (for example, 2048 in MiniMeters corresponds to
-4096 in OpenMeters).
-
-## Contributing
-
-Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on how to
-contribute and how to get started. No matter what you have to offer, I
-greatly appreciate your interest in the project. Every bit helps.
 
 ## Credits
 
-Thank you for checking out OpenMeters. If you think it is useful,
-please consider starring the repository and sharing it with others. I
-appreciate criticism, bug reports, and feedback, so feel free to reach
-out.
+**kinda-mid is built on [OpenMeters](https://github.com/httpsworldview/openmeters)
+by Maika Namuo**: its audio capture, analysis, meters and interface are
+OpenMeters' work, and its source files keep their original copyright notices.
+If you like the meters themselves, go star OpenMeters.
+
+The backdrop's lights, grain and colours come from the author's own
+[daily-drip](https://github.com/tyler-void) design, and the Smooth spectrum
+follows [Easy Effects](https://github.com/wwmm/easyeffects).
+
+OpenMeters' own credits, which kinda-mid inherits:
 
 ### Projects
 
@@ -356,11 +173,6 @@ out.
 
 ## License
 
-OpenMeters is licensed under the GNU General Public License v3.0 or
-later; see [LICENSE](LICENSE). You may reuse its code, including in
-commercial software, under the GPL's terms. For other arrangements or
-licensing questions, email me at <httpworldview@gmail.com>.
-
-The ideas and methods behind OpenMeters are free to borrow without
-attribution, just as OpenMeters builds on the researchers and
-open-source contributors who came before it.
+kinda-mid is licensed under the GNU General Public License v3.0 or later, like
+OpenMeters before it; see [LICENSE](LICENSE). Copyright (C) 2026 Maika Namuo
+(OpenMeters) and 2026 Tyler (kinda-mid's changes).

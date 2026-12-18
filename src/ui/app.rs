@@ -48,7 +48,7 @@ fn toast_timer(deadline: &Instant) -> async_channel::Receiver<()> {
     let (sender, receiver) = async_channel::bounded(1);
     let deadline = *deadline;
     if let Err(err) = std::thread::Builder::new()
-        .name("openmeters-ui-toast".into())
+        .name("kinda-mid-toast".into())
         .spawn(move || {
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
             let _ = sender.try_send(());

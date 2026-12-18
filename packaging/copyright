@@ -1,9 +1,11 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: OpenMeters
-Source: https://github.com/httpsworldview/openmeters
+Upstream-Name: kinda-mid
+Comment: kinda-mid began as a fork of OpenMeters (https://github.com/httpsworldview/openmeters).
+Source: https://github.com/tyler-void/kinda-mid
 
 Files: *
 Copyright: 2026 Maika Namuo
+           2026 Tyler
 License: GPL-3.0-or-later
 
 Files: src/ui/widgets/pane_grid.rs docs/licenses/iced_widget_pane_grid.md
@@ -12,7 +14,7 @@ License: MIT
 Comment: src/ui/widgets/pane_grid.rs is adapted from iced_widget's pane_grid widget.
 
 License: GPL-3.0-or-later
- OpenMeters is licensed under the GNU General Public License version 3 or later.
+ kinda-mid is licensed under the GNU General Public License version 3 or later.
  The full license text is distributed as LICENSE in source and tarball releases.
  On Debian systems, it is also available at /usr/share/common-licenses/GPL-3.
 

@@ -1,12 +1,12 @@
 [package]
-name = "openmeters"
-version = "1.20.0"
+name = "kinda-mid"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
 publish = false
-description = "Fast and professional audio metering application for Linux."
-repository = "https://github.com/httpsworldview/openmeters"
+description = "Audio meters for Linux that move with the music: an Easy Effects-style spectrum over a lava lamp."
+repository = "https://github.com/tyler-void/kinda-mid"
 readme = "README.md"
 
 [lints.rust]

@@ -70,7 +70,7 @@ pub(in crate::ui) fn frame_watchdog(heartbeat: &FrameHeartbeat) -> async_channel
     let (sender, receiver) = async_channel::bounded(1);
     let heartbeat = heartbeat.clone();
     if let Err(err) = std::thread::Builder::new()
-        .name("openmeters-ui-watchdog".into())
+        .name("kinda-mid-watchdog".into())
         .spawn(move || {
             let mut generation = heartbeat.generation();
             loop {

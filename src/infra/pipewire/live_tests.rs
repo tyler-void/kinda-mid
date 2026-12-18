@@ -340,7 +340,7 @@ impl IsolatedPipeWire {
         let signal = self.create_node(
             name,
             &format!(
-                "{{ factory.name = audiotestsrc node.name = \"{name}\" media.class = \"Audio/Source\" application.name = \"OpenMeters Live Signal\" application.id = \"org.openmeters.LiveSignal.{name}\" object.linger = true node.group = pipewire.dummy audio.channels = 2 audio.position = [ FL, FR ] node.param.Props = {{ live = false wave = 0 volume = 0.25 }} }}"
+                "{{ factory.name = audiotestsrc node.name = \"{name}\" media.class = \"Audio/Source\" application.name = \"kinda-mid Live Signal\" application.id = \"org.kinda-mid.LiveSignal.{name}\" object.linger = true node.group = pipewire.dummy audio.channels = 2 audio.position = [ FL, FR ] node.param.Props = {{ live = false wave = 0 volume = 0.25 }} }}"
             ),
         );
         let channels = [("FL", targets[0]), ("FR", targets[1])];
@@ -457,7 +457,7 @@ fn application_source(
         },
     );
     let playback_props = format!(
-        "{{ node.name = \"{name}.playback\" {route} node.passive = out application.name = \"OpenMeters Live Test\" application.id = \"org.openmeters.LiveTest.{name}\" }}"
+        "{{ node.name = \"{name}.playback\" {route} node.passive = out application.name = \"kinda-mid Live Test\" application.id = \"org.kinda-mid.LiveTest.{name}\" }}"
     );
     Process::loopback(
         server,
@@ -581,7 +581,7 @@ fn live_backend_recovers_after_server_restart() {
     let tap_name = stream::tap_name();
     let initial_tap = server.wait_dump("initial backend session", |graph| graph.node_id(&tap_name));
 
-    let fixture_name = format!("openmeters-live-recovery-{}", std::process::id());
+    let fixture_name = format!("kinda-mid-live-recovery-{}", std::process::id());
     let playback_name = format!("{fixture_name}.playback");
     let target_name = format!("{fixture_name}.sink");
     let fixture = ApplicationFixture::active(&server, &fixture_name);
@@ -599,7 +599,7 @@ fn live_backend_recovers_after_server_restart() {
     server.stop();
     wait_for("backend outage", || (!control.is_alive()).then_some(()));
     drop(fixture);
-    assert!(control.configure(device_config("openmeters-definitely-missing")));
+    assert!(control.configure(device_config("kinda-mid-definitely-missing")));
 
     server.restart();
     wait_for("configuration received during outage", || {
@@ -653,7 +653,7 @@ fn live_capture_preserves_graph_invariants() {
     assert_eq!(server.dump().node_id(&tap_name), Some(tap_id));
     assert_eq!(audio.reconnects(), reconnects);
 
-    let active_name = format!("openmeters-live-active-{}", std::process::id());
+    let active_name = format!("kinda-mid-live-active-{}", std::process::id());
     let playback_name = format!("{active_name}.playback");
     let target_name = format!("{active_name}.sink");
     let mut active = ApplicationFixture::active(&server, &active_name);
@@ -690,7 +690,7 @@ fn live_capture_preserves_graph_invariants() {
         (6, "[ RL, RR, FL, FR, FC, LFE ]", [0, 1, 6, 7]),
         (8, "[ RL, RR, FL, FR, FC, LFE, SL, SR ]", [0, 1, 4, 5]),
     ] {
-        let surround_name = format!("openmeters-live-surround-{channels}-{}", std::process::id());
+        let surround_name = format!("kinda-mid-live-surround-{channels}-{}", std::process::id());
         let surround_playback = format!("{surround_name}.playback");
         let surround = ApplicationFixture::active_with_layout(
             &server,
@@ -733,7 +733,7 @@ fn live_capture_preserves_graph_invariants() {
     });
     drop(active);
 
-    let idle_name = format!("openmeters-live-idle-{}", std::process::id());
+    let idle_name = format!("kinda-mid-live-idle-{}", std::process::id());
     let idle_playback = format!("{idle_name}.playback");
     let idle = application_source(&server, &idle_name, None, 2, "[ FL, FR ]");
     let idle_id = server.wait_dump("unrouted application", |graph| {
@@ -746,7 +746,7 @@ fn live_capture_preserves_graph_invariants() {
     assert!(graph.inactive(&idle_playback));
     drop(idle);
 
-    let paused_name = format!("openmeters-live-paused-{}", std::process::id());
+    let paused_name = format!("kinda-mid-live-paused-{}", std::process::id());
     let paused_target = format!("{paused_name}.sink");
     let paused_sink = server.passive_sink(&paused_target);
     let target_id = paused_sink.id;
@@ -780,7 +780,7 @@ fn live_capture_preserves_graph_invariants() {
     drop(paused_source);
     drop(paused_sink);
 
-    let device_name = format!("openmeters-live-device-{}", std::process::id());
+    let device_name = format!("kinda-mid-live-device-{}", std::process::id());
     let device_node = format!("{device_name}.playback");
     let device = wide_device(&server, &device_name);
     let (token, target) = server.wait_dump("wide device discovery", |graph| {
@@ -802,7 +802,7 @@ fn live_capture_preserves_graph_invariants() {
     });
     wait_for_mapped_signal("captured device PCM", &mut audio, WIDE_POSITIONS, &[0, 1]);
 
-    assert!(control.configure(device_config("openmeters-definitely-missing")));
+    assert!(control.configure(device_config("kinda-mid-definitely-missing")));
     server.wait_audio("missing device idle fallback", &mut audio, |graph| {
         let tap = graph.node(&tap_name)?;
         (tap.pointer("/info/props/target.object").is_none()

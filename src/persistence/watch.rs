@@ -18,7 +18,7 @@ const SETTLE: Duration = Duration::from_millis(100);
 
 pub(super) fn start(dirs: [PathBuf; 2], changes: Notifier) {
     if let Err(err) = thread::Builder::new()
-        .name("openmeters-settings-watch".into())
+        .name("kinda-mid-settings-watch".into())
         .spawn(move || {
             let Err(err) = watch_loop(&dirs, &changes);
             warn!("[settings] live reload unavailable: {err}");

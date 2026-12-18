@@ -15,7 +15,7 @@ use std::io::Cursor;
 use std::rc::Rc;
 use tracing::{error, info};
 
-const DESCRIPTION: &str = "OpenMeters Audio Tap";
+const DESCRIPTION: &str = "kinda-mid Audio Tap";
 // Requested latency at SampleRate::DEFAULT.
 const LATENCY_FRAMES: u32 = 256;
 const EMPTY: i32 = spa::sys::SPA_CHUNK_FLAG_EMPTY as i32;
@@ -23,7 +23,7 @@ const NATIVE_F32: spa::param::audio::AudioFormat =
     spa::param::audio::AudioFormat(spa::sys::SPA_AUDIO_FORMAT_F32);
 
 pub(super) fn tap_name() -> String {
-    format!("openmeters.tap.{}", std::process::id())
+    format!("kinda-mid.tap.{}", std::process::id())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +110,7 @@ impl Session {
             *pw::keys::NODE_ALWAYS_PROCESS => boolean(!config.passive && config.target.is_none()),
             *pw::keys::NODE_PASSIVE => if config.passive { "in" } else { "false" },
             *pw::keys::NODE_AUTOCONNECT => boolean(config.target.is_some()),
-            *pw::keys::APP_NAME => "OpenMeters",
+            *pw::keys::APP_NAME => "kinda-mid",
         };
         if let Some(target) = config.target {
             props.insert(*pw::keys::TARGET_OBJECT, target.to_string());

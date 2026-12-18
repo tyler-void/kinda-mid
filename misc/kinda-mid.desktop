@@ -1,14 +1,14 @@
 [Desktop Entry]
 Version=1.5
 Type=Application
-Name=OpenMeters
+Name=kinda-mid
 GenericName=Audio Meter
-Comment=OpenMeters is a fast and simple audio metering application for Linux, built with Rust and PipeWire
-TryExec=openmeters
-Exec=openmeters
-Icon=openmeters
+Comment=Audio meters that move with the music: spectrum, oscilloscope and stereometer over a lava lamp
+TryExec=kinda-mid
+Exec=kinda-mid
+Icon=kinda-mid
 Terminal=false
 Categories=AudioVideo;Audio;
 Keywords=audio;meter;pipewire;spectrum;loudness;oscilloscope;waveform;stereo;
 StartupNotify=true
-StartupWMClass=openmeters-ui
+StartupWMClass=kinda-mid

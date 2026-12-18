@@ -8,9 +8,9 @@ thank you for being here. I hope you find this software useful, and if
 you have any feedback or suggestions, please don't hesitate to reach
 out.
 
-## What is OpenMeters?
+## What is kinda-mid?
 
-OpenMeters is, at its core, the code within
+kinda-mid is, at its core, the code within
 `src/visuals/<name>/processor.rs`. The quality, rigor, and correctness
 of that code is the most important part of this entire project. To
 illustrate that importance, I should be able to gesture towards any of
@@ -42,7 +42,7 @@ contributions are to operate.
 
 ## Licensing information
 
-OpenMeters is licensed under the GNU General Public License version
+kinda-mid is licensed under the GNU General Public License version
 3.0 or later. See the [LICENSE](LICENSE) file for more information,
 but you knew that already. Code contributed to this project is also
 licensed under GPL-3.0-or-later, but the contributor retains copyright
@@ -85,7 +85,7 @@ Where:
 
 ## AI policy
 
-OpenMeters is software made by humans, for humans.
+kinda-mid is software made by humans, for humans.
 
 The bottom line is that all code *must* be reviewed *extensively* by a
 human prior to being pushed upstream.
@@ -96,7 +96,7 @@ code, I will not do so either.
 
 ## Development environment
 
-OpenMeters is a Rust 2024 project. Use the Rust version declared in
+kinda-mid is a Rust 2024 project. Use the Rust version declared in
 `Cargo.toml` (`rust-version`) or newer. CI currently uses Rust 1.100
 with `rustfmt` and `clippy` installed.
 
@@ -116,8 +116,8 @@ need `pipewire`, `pw-cli`, `pw-link`, `pw-loopback`, `pw-dump`, and
 Fork and clone the repository, then create a topic branch:
 
 ```bash
-git clone https://github.com/your-username/openmeters.git
-cd openmeters
+git clone https://github.com/your-username/kinda-mid.git
+cd kinda-mid
 git switch -c my-change
 ```
 
@@ -127,7 +127,7 @@ Useful commands while iterating:
 cargo check --workspace --locked
 cargo run
 cargo run --release
-RUST_LOG=openmeters=debug cargo run
+RUST_LOG=kinda_mid=debug cargo run
 ```
 
 For performance work you may want to use the `profiling` profile.

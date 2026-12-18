@@ -245,9 +245,9 @@ jobs:
 
           shopt -s nullglob
           assets=(
-            "${dist_dir}"/openmeters-"${version}"-*.tar.xz
-            "${dist_dir}"/openmeters_"${version}"-"${package_release}"_*.deb
-            "${dist_dir}"/openmeters-"${version}"-"${package_release}".*.rpm
+            "${dist_dir}"/kinda-mid-"${version}"-*.tar.xz
+            "${dist_dir}"/kinda-mid_"${version}"-"${package_release}"_*.deb
+            "${dist_dir}"/kinda-mid-"${version}"-"${package_release}".*.rpm
             "${dist_dir}"/SHA256SUMS
           )
           shopt -u nullglob
@@ -269,9 +269,9 @@ jobs:
         with:
           name: release-assets
           path: |
-            dist/openmeters-${{ steps.release.outputs.version }}-*.tar.xz
-            dist/openmeters_${{ steps.release.outputs.version }}-${{ steps.release.outputs.package_release }}_*.deb
-            dist/openmeters-${{ steps.release.outputs.version }}-${{ steps.release.outputs.package_release }}.*.rpm
+            dist/kinda-mid-${{ steps.release.outputs.version }}-*.tar.xz
+            dist/kinda-mid_${{ steps.release.outputs.version }}-${{ steps.release.outputs.package_release }}_*.deb
+            dist/kinda-mid-${{ steps.release.outputs.version }}-${{ steps.release.outputs.package_release }}.*.rpm
             dist/SHA256SUMS
             dist/release-notes.md
           if-no-files-found: error
@@ -358,9 +358,9 @@ jobs:
 
           shopt -s nullglob
           assets=(
-            "${dist_dir}"/openmeters-"${VERSION}"-*.tar.xz
-            "${dist_dir}"/openmeters_"${VERSION}"-"${PACKAGE_RELEASE}"_*.deb
-            "${dist_dir}"/openmeters-"${VERSION}"-"${PACKAGE_RELEASE}".*.rpm
+            "${dist_dir}"/kinda-mid-"${VERSION}"-*.tar.xz
+            "${dist_dir}"/kinda-mid_"${VERSION}"-"${PACKAGE_RELEASE}"_*.deb
+            "${dist_dir}"/kinda-mid-"${VERSION}"-"${PACKAGE_RELEASE}".*.rpm
             "${dist_dir}"/SHA256SUMS
           )
           shopt -u nullglob
@@ -386,7 +386,7 @@ jobs:
           gh release create "$TAG_NAME" \
             --draft \
             --target "$COMMIT" \
-            --title "openmeters ${DISPLAY_VERSION}" \
+            --title "kinda-mid ${DISPLAY_VERSION}" \
             --notes-file "$notes_file" \
             --verify-tag
           gh release upload "$TAG_NAME" "${assets[@]}"

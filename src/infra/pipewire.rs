@@ -134,7 +134,7 @@ impl AudioBackend {
             public: Arc::clone(&public),
         };
         let thread = thread::Builder::new()
-            .name("openmeters-pipewire".into())
+            .name("kinda-mid-pipewire".into())
             .spawn(move || runtime::run(receiver, config, writer, public, socket))?;
 
         Ok((
