@@ -61,6 +61,11 @@ pub struct ThemeFile {
     pub author: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<ColorSetting>,
+    /// The spectrum's main line; unset, it follows the background's text colour. A field of its
+    /// own, not a palette stop: palettes are rebuilt from their stops when edited in the GUI,
+    /// and adding a stop would change how every existing theme decodes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spectrum_line: Option<ColorSetting>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub palettes: BTreeMap<VisualKind, PaletteSettings>,
 }
@@ -69,7 +74,7 @@ impl Stored for ThemeFile {
     const SCOPE: &'static str = "theme";
 
     fn read_fields(map: &mut Map<String, Value>, out: &mut Self, scope: &str) {
-        lossy::fields!(map, out, scope; name, author, background);
+        lossy::fields!(map, out, scope; name, author, background, spectrum_line);
         let palettes = &mut out.palettes;
         lossy::keyed(map, "palettes", palettes, scope, |kind, value, scope| {
             PaletteSettings::decode(value, &Palette::for_kind(kind), scope)
@@ -144,6 +149,20 @@ mod tests {
         };
         let saved = serde_json::to_vec_pretty(&theme).unwrap();
         assert_eq!(ThemeFile::from_json_lossy(&saved).unwrap(), theme);
+    }
+
+    #[test]
+    fn spectrum_line_loads_survives_saving_and_stays_optional() {
+        let theme = ThemeFile::from_json_lossy(br##"{"spectrum_line": "#F5C2E7"}"##).unwrap();
+        assert_eq!(
+            theme.spectrum_line.map(Color::from),
+            Some(Color::from_rgb8(0xF5, 0xC2, 0xE7))
+        );
+        let saved = serde_json::to_vec_pretty(&theme).unwrap();
+        assert_eq!(ThemeFile::from_json_lossy(&saved).unwrap(), theme);
+        // Unset, it is not written, so older themes save byte-for-byte as before.
+        let plain = serde_json::to_string(&ThemeFile::default()).unwrap();
+        assert!(!plain.contains("spectrum_line"), "{plain}");
     }
 
     #[test]

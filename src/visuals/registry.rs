@@ -327,6 +327,13 @@ impl VisualManager {
             if previous.is_none_or(|previous| previous.palettes.get(&kind) != palette) {
                 entry.module.apply_palette(palette);
             }
+            if let VisualContent::Spectrum(state) = &entry.slot.content
+                && previous.is_none_or(|previous| previous.spectrum_line != theme.spectrum_line)
+            {
+                state
+                    .borrow_mut()
+                    .set_line_color(theme.spectrum_line.map(Into::into));
+            }
         }
     }
     pub fn ingest_samples(&mut self, samples: &[f32], format: AudioFormat) {

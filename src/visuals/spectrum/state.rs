@@ -74,6 +74,8 @@ crate::macros::default_struct! {
     pub(crate) struct SpectrumState {
         settings: SpectrumSettings = SpectrumSettings::default(),
         palette: [Color; PALETTE_SIZE] = palettes::spectrum::COLORS,
+        // The theme's `spectrum_line`; `None` draws the main line in the theme's text colour.
+        line_color: Option<Color> = None,
         stop_positions: [f32; RAMP_SIZE] = palettes::spectrum::DEFAULT_POSITIONS,
         stop_spreads: [f32; RAMP_SIZE] = [1.0; RAMP_SIZE],
         points: [SharedPoints; 2] = std::array::repeat(Arc::clone(&EMPTY_POINTS)),
@@ -110,6 +112,13 @@ impl SpectrumState {
     }
 
     crate::visuals::palette_setter!(spectrum, ramp => geometry);
+
+    pub(in crate::visuals) fn set_line_color(&mut self, color: Option<Color>) {
+        if self.line_color != color {
+            self.line_color = color;
+            self.geometry.invalidate();
+        }
+    }
 
     fn turn(&self) -> QuarterTurn {
         QuarterTurn::new(self.settings.rotation)
@@ -487,7 +496,9 @@ impl SpectrumState {
         }
 
         let theme_palette = theme.extended_palette();
-        let primary_color = theme_palette.background.base.text;
+        let primary_color = self
+            .line_color
+            .unwrap_or(theme_palette.background.base.text);
         let secondary_color = theme_palette.secondary.weak.text;
 
         Some(SpectrumParams {
@@ -1050,6 +1061,31 @@ mod tests {
     use crate::util::audio::{NegativeDb, sine_wave};
     use crate::visuals::registry::{VisualContent, VisualManager};
     use std::rc::Rc;
+
+    #[test]
+    fn theme_line_colour_replaces_the_text_colour_until_unset() {
+        let mut state = SpectrumState::default();
+        state.settings.secondary_source = Channel::None;
+        state.apply_snapshot(&SpectrumSnapshot {
+            floor_db: state.settings.floor_db.get(),
+            frequency_bins: vec![0.0, 20.0, 40.0],
+            traces: [[vec![-20.0; 3], vec![-20.0; 3]], Default::default()],
+            ..Default::default()
+        });
+        let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 50.0));
+        let line = |state: &SpectrumState| {
+            state
+                .visual_params(bounds, &iced::Theme::Dark)
+                .unwrap()
+                .line_color
+        };
+        let text_coloured = line(&state);
+        let pink = Color::from_rgb8(0xF5, 0xC2, 0xE7);
+        state.set_line_color(Some(pink));
+        assert_eq!(line(&state), color_to_rgba(with_alpha(pink, 0.92)));
+        state.set_line_color(None);
+        assert_eq!(line(&state), text_coloured);
+    }
 
     #[test]
     fn secondary_trace_renders_without_primary_source() {
