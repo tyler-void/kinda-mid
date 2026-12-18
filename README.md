@@ -1,6 +1,6 @@
 # kinda-mid
 
-**Audio meters for Linux that move with the music.**
+**Audio meters for Linux and Windows that move with the music.**
 
 ![kinda-mid playing: a smooth pink spectrum over lava-lamp wax, a ridgeline mouth, an oscilloscope and a stereometer](docs/kinda-mid.webp)
 
@@ -58,11 +58,30 @@ cargo build --release
 ./target/release/kinda-mid
 ```
 
+### Windows
+
+kinda-mid runs on Windows 10 and 11 and meters whatever an output device plays
+(WASAPI loopback), drawing with Direct3D 12 or Vulkan. Two things are
+Linux-only: choosing individual applications (the Applications mode records the
+whole default output instead) and bar mode.
+
+Install Rust and the MSVC build tools, then build:
+
+```powershell
+winget install Rustlang.Rustup
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+git clone https://github.com/tyler-void/kinda-mid
+cd kinda-mid
+cargo build --release
+.\target\release\kinda-mid.exe
+```
+
 ## Configuration
 
-Settings live in `$XDG_CONFIG_HOME/kinda-mid/` (default `~/.config/kinda-mid/`)
-as `settings.json` and `themes/*.json`; both reload while kinda-mid runs. On the
-first start, an existing `~/.config/openmeters/` is copied over and left alone.
+Settings live in `$XDG_CONFIG_HOME/kinda-mid/` (default `~/.config/kinda-mid/`;
+on Windows `%APPDATA%\kinda-mid\`) as `settings.json` and `themes/*.json`; both
+reload while kinda-mid runs. On the first start, an existing
+`openmeters` folder beside it is copied over and left alone.
 Right-click a meter for its settings; Ctrl+Shift+H opens the configuration page.
 
 The look in the animation:

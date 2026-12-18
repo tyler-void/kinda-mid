@@ -30,6 +30,10 @@ impl SampleRate {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only PipeWire reports these")
+)]
 pub enum ChannelPosition {
     FrontLeft,
     FrontRight,
@@ -149,6 +153,10 @@ impl ChannelLayout {
             positions,
         }
     };
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "PipeWire's application tap")
+    )]
     pub const SURROUND: Self = Self {
         channels: MAX_AUDIO_CHANNELS,
         positions: ChannelPosition::SURROUND,
@@ -161,6 +169,10 @@ impl ChannelLayout {
         })
     }
 
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "PipeWire's format request")
+    )]
     pub fn positions(&self) -> &[ChannelPosition] {
         &self.positions[..self.channels]
     }
@@ -204,6 +216,10 @@ impl AudioFormat {
     }
 
     #[cfg(test)]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "PipeWire's tests")
+    )]
     pub fn positions(self) -> [ChannelPosition; MAX_AUDIO_CHANNELS] {
         self.layout.positions
     }

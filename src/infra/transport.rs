@@ -64,6 +64,10 @@ pub enum CapturedSpan<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StreamStatus {
     Starting,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "WASAPI never pauses")
+    )]
     Paused,
     Streaming,
     Failed,
@@ -395,6 +399,10 @@ impl CaptureWriter {
         }
     }
 
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "cpal does not expose WASAPI's silent-buffer flag")
+    )]
     pub(super) fn push_silence(&mut self, frames: u64) {
         let Some(format) = self.format.filter(|_| frames > 0) else {
             return;
@@ -711,6 +719,10 @@ impl AudioReader {
     }
 
     #[cfg(test)]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "PipeWire's tests")
+    )]
     pub(super) fn reconnects(&self) -> u64 {
         self.shared.reconnects.load(Ordering::Relaxed)
     }

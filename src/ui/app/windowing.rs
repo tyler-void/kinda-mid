@@ -1,31 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Maika Namuo
 
-use super::message::{self, Message};
+#[cfg(target_os = "linux")]
+use super::message;
+use super::message::Message;
 use super::{ActiveSettings, UiApp};
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{
-    Backdrop, BarAlignment, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings,
-    WindowLayout, clamp_bar_height,
+    Backdrop, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings, WindowLayout,
 };
+#[cfg(target_os = "linux")]
+use crate::persistence::settings::{BarAlignment, clamp_bar_height};
 use crate::ui::visuals::Arrangement;
 use crate::ui::widgets::scroll_glow::ScrollGlow;
 use crate::visuals::registry::VisualContent;
 use iced::{Size, Task, exit, window};
+#[cfg(target_os = "linux")]
 use iced_exwlshell::reexport::{
     Anchor, KeyboardInteractivity, Layer, LayerSize, NewLayerShellSettings, OutputOption, PixelSize,
 };
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
+#[cfg(target_os = "linux")]
 use wayland_client::protocol::wl_registry;
+#[cfg(target_os = "linux")]
 use wayland_client::{Connection, Dispatch, QueueHandle};
 
 pub(super) const APP_ID: &str = "kinda-mid";
 const WINDOW_MIN_SIZE: Size = Size::new(200.0, 150.0);
 const TOOL_WINDOW_SIZE: Size = Size::new(480.0, 600.0);
 
+#[cfg(target_os = "linux")]
 struct LayerShellProbe;
 
+#[cfg(target_os = "linux")]
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for LayerShellProbe {
     fn event(
         _state: &mut Self,
@@ -38,6 +47,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for LayerShellProbe {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn layershell_available() -> bool {
     let Ok(conn) = Connection::connect_to_env() else {
         return false;
@@ -51,6 +61,7 @@ pub(super) fn layershell_available() -> bool {
     })
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn bar_anchor(alignment: BarAlignment) -> Anchor {
     match alignment {
         BarAlignment::Top => Anchor::Top | Anchor::Left | Anchor::Right,
@@ -72,6 +83,7 @@ fn open_base_window(
     size: Size,
     decorations: bool,
 ) -> (window::Id, Task<Message>) {
+    #[cfg(target_os = "linux")]
     if layershell {
         let (width, height) = persisted_window_size(size);
         let settings = iced_exwlshell::actions::IcedXdgWindowSettings {
@@ -80,18 +92,19 @@ fn open_base_window(
             app_id: Some(APP_ID.into()),
             ..Default::default()
         };
-        message::base_window_open(settings)
-    } else {
-        let (id, task) = window::open(window::Settings {
-            size,
-            min_size: Some(WINDOW_MIN_SIZE),
-            decorations,
-            // Keep one alpha mode across base windows; visual windows need it for background opacity.
-            transparent: true,
-            ..Default::default()
-        });
-        (id, task.discard())
+        return message::base_window_open(settings);
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = layershell;
+    let (id, task) = window::open(window::Settings {
+        size,
+        min_size: Some(WINDOW_MIN_SIZE),
+        decorations,
+        // Keep one alpha mode across base windows; visual windows need it for background opacity.
+        transparent: true,
+        ..Default::default()
+    });
+    (id, task.discard())
 }
 
 pub(super) fn open_tool_base_window(use_layershell: bool) -> (window::Id, Task<Message>) {
@@ -99,6 +112,10 @@ pub(super) fn open_tool_base_window(use_layershell: bool) -> (window::Id, Task<M
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "the bar is Wayland-only")
+)]
 pub(super) enum MainWindow {
     Window(window::Id),
     Bar(Option<window::Id>),
@@ -122,8 +139,9 @@ pub(super) fn open_main_window(
     use_layershell: bool,
     has_bar_outputs: bool,
 ) -> (MainWindow, Task<Message>) {
-    let bar = &settings.bar;
-    if use_layershell && bar.enabled {
+    #[cfg(target_os = "linux")]
+    if use_layershell && settings.bar.enabled {
+        let bar = &settings.bar;
         if !has_bar_outputs {
             return (MainWindow::Bar(None), Task::none());
         }
@@ -139,6 +157,8 @@ pub(super) fn open_main_window(
         });
         return (MainWindow::Bar(Some(id)), task);
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = has_bar_outputs;
     let size = main_window_size(settings.main_window);
     let (id, task) = open_base_window(use_layershell, size, settings.decorations);
     (MainWindow::Window(id), task)
@@ -333,6 +353,12 @@ impl UiApp {
             .edit(|s| s.visuals.popout_mut(kind).popped_out = popped_out);
     }
 
+    #[cfg(not(target_os = "linux"))]
+    fn apply_bar_layout(&self) -> Task<Message> {
+        Task::none()
+    }
+
+    #[cfg(target_os = "linux")]
     fn apply_bar_layout(&self) -> Task<Message> {
         let MainWindow::Bar(Some(id)) = self.main_window else {
             return Task::none();
@@ -370,6 +396,7 @@ impl UiApp {
             return Task::none();
         }
 
+        #[cfg(target_os = "linux")]
         if self.main_window.is_bar() {
             let height = clamp_bar_height(new_size.height.round() as u32);
             self.settings_handle.observe(|s| s.bar.height = height);

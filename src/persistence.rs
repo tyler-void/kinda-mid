@@ -8,6 +8,8 @@ mod schema;
 mod store;
 mod theme;
 mod visuals;
+// inotify on Linux; elsewhere the settings folders are polled.
+#[cfg_attr(not(target_os = "linux"), path = "persistence/watch_poll.rs")]
 mod watch;
 
 use std::{
@@ -46,8 +48,30 @@ impl PendingWrite {
         Ok(Self { temp, target })
     }
 
+    #[cfg(not(windows))]
     fn commit(self) -> io::Result<()> {
         self.temp.persist(&self.target)?;
+        Ok(())
+    }
+
+    // Windows refuses to replace a file while another handle is briefly open on it (a
+    // concurrent save, an antivirus scan, the indexer), so a denied rename is retried.
+    #[cfg(windows)]
+    fn commit(self) -> io::Result<()> {
+        let mut temp = self.temp;
+        let mut delay = std::time::Duration::from_millis(1);
+        for _ in 0..8 {
+            match temp.persist(&self.target) {
+                Ok(_) => return Ok(()),
+                Err(err) if err.error.kind() == io::ErrorKind::PermissionDenied => {
+                    temp = err.file;
+                    std::thread::sleep(delay);
+                    delay *= 2;
+                }
+                Err(err) => return Err(err.error),
+            }
+        }
+        temp.persist(&self.target)?;
         Ok(())
     }
 }

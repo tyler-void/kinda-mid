@@ -17,10 +17,15 @@ use std::{
 use tracing::warn;
 
 fn config_dir() -> PathBuf {
-    // XDG: an empty or relative value is invalid and means unset.
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
+    // XDG: an empty or relative value is invalid and means unset. Windows keeps settings in
+    // the roaming application data folder.
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+    };
+    let base = absolute("XDG_CONFIG_HOME")
+        .or_else(|| cfg!(windows).then(|| absolute("APPDATA")).flatten())
         .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
     let dir = base.join("kinda-mid");

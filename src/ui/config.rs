@@ -3,7 +3,7 @@
 
 use crate::domain::routing::{CaptureMode, StreamIdentity};
 use crate::domain::visuals::VisualKind;
-use crate::infra::pipewire::{CaptureControl, CaptureView};
+use crate::infra::{CaptureControl, CaptureView};
 use crate::persistence::settings::{
     BUILTIN_THEME, Backdrop, BarAlignment, BarHeight, SettingsHandle, SpectrumShare, ThemeChoice,
     ThemeName, VisualFrameRate, WindowLayout, clamp_bar_height,
@@ -24,7 +24,18 @@ use std::sync::Arc;
 
 const GRID_COLUMNS: usize = 2;
 const MAX_DEVICE_NAME_LEN: usize = 40;
+#[cfg(target_os = "linux")]
 const REGISTRY_UNAVAILABLE_MESSAGE: &str = "PipeWire unavailable; reconnecting...";
+#[cfg(not(target_os = "linux"))]
+const REGISTRY_UNAVAILABLE_MESSAGE: &str = "Audio capture unavailable; reconnecting...";
+// The default device's label, and what the Applications mode does without per-app capture.
+#[cfg(target_os = "linux")]
+const DEFAULT_DEVICE_LABEL: &str = "Default sink";
+#[cfg(not(target_os = "linux"))]
+const DEFAULT_DEVICE_LABEL: &str = "Default output";
+#[cfg(not(target_os = "linux"))]
+const WHOLE_MIX_MESSAGE: &str = "Windows records everything playing on the default output. \
+Choosing applications needs PipeWire on Linux; pick Devices to meter another output.";
 
 #[derive(Clone, PartialEq, Eq)]
 struct DeviceOption {
@@ -221,10 +232,14 @@ impl ConfigPage {
         let settings = self.settings.borrow();
         let disabled = &settings.data.disabled_streams;
         let (empty_status, empty_message) = if self.capture_view.is_some() {
-            (
+            #[cfg(not(target_os = "linux"))]
+            let detected = ("whole mix", WHOLE_MIX_MESSAGE);
+            #[cfg(target_os = "linux")]
+            let detected = (
                 "none detected",
                 "No audio applications detected. Launch something to see it here.",
-            )
+            );
+            detected
         } else {
             ("unavailable", REGISTRY_UNAVAILABLE_MESSAGE)
         };
@@ -398,7 +413,7 @@ impl ConfigPage {
     fn device_choices(&self, view: &CaptureView) -> Vec<DeviceOption> {
         let mut choices = vec![DeviceOption {
             label: Arc::from(format!(
-                "Default sink - {}",
+                "{DEFAULT_DEVICE_LABEL} - {}",
                 view.default_sink.as_deref().unwrap_or("(none)")
             )),
             selection: None,
@@ -425,7 +440,7 @@ impl ConfigPage {
             .capture
             .configure(self.settings.borrow().data.capture_config())
         {
-            tracing::error!("[ui] PipeWire capture backend is unavailable");
+            tracing::error!("[ui] the audio capture backend is unavailable");
         }
     }
 }
