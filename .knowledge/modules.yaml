@@ -1,0 +1,11 @@
+# Module declarations (FR-024): a path belongs to a module only by appearing here.
+# `formerly` keeps knowledge attached across a rename (FR-037).
+defaults:
+  view: { max_records: 20, max_summary: 120, max_file_records: 3 }
+modules:
+  - path: "src/visuals"
+  - path: "src/persistence"
+  - path: "src/ui"
+  - path: "src/infra"
+  - path: "src/util"
+  - path: "packaging"
