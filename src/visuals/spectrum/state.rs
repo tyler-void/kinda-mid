@@ -282,14 +282,16 @@ impl SpectrumState {
         self.bin_octaves
             .extend(bins.iter().map(|&bin| tilt_octaves(self.tilt_span, bin)));
         self.grid_ticks.clear();
-        let exponents = MIN_GRID_HZ.log10().floor() as i32..=max_f.log10().ceil() as i32;
+        // Ticks start at the displayed minimum, which `min_frequency` can raise above 10 Hz.
+        let lowest = min_f.max(MIN_GRID_HZ);
+        let exponents = lowest.log10().floor() as i32..=max_f.log10().ceil() as i32;
         self.grid_ticks.extend(
             exponents
                 .flat_map(|exponent| {
                     let base = 10f32.powi(exponent);
                     (1..10).map(move |multiplier| (base * multiplier as f32, multiplier))
                 })
-                .filter(|(frequency, _)| (MIN_GRID_HZ..=max_f).contains(frequency))
+                .filter(|(frequency, _)| (lowest..=max_f).contains(frequency))
                 .map(|(frequency, multiplier)| {
                     let label = matches!(multiplier, 1 | 2 | 5).then(|| {
                         paragraph(&fmt_freq(frequency, ""), GRID_LABEL_SIZE, Size::INFINITE)
@@ -1061,6 +1063,20 @@ mod tests {
     use crate::util::audio::{NegativeDb, sine_wave};
     use crate::visuals::registry::{VisualContent, VisualManager};
     use std::rc::Rc;
+
+    #[test]
+    fn grid_starts_at_the_displayed_minimum_frequency() {
+        let mut state = SpectrumState::default();
+        state.settings.min_frequency = Finite::must(20.0);
+        state.ensure_x_cache(20.0, 20_000.0, &[0.0, 24_000.0]);
+        assert_eq!(state.grid_ticks.first().map(|tick| tick.0), Some(20.0));
+        assert!(
+            state
+                .grid_ticks
+                .iter()
+                .all(|tick| (20.0..=20_000.0).contains(&tick.0))
+        );
+    }
 
     #[test]
     fn theme_line_colour_replaces_the_text_colour_until_unset() {
