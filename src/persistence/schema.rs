@@ -26,6 +26,9 @@ crate::macros::bounded! {
 
 // Row: every visual side by side (upstream). Stacked: the spectrum spans the top and the
 // other visuals share the row beneath it.
+// Plain: the theme's background. Halo: drifting lights that swell with the bass, under grain.
+crate::macros::choice_enum!(#[derive(Default)] pub enum Backdrop { #[default] Plain => "Plain", Halo => "Halo" });
+
 crate::macros::choice_enum!(#[derive(Default)] pub enum WindowLayout { #[default] Row => "Row", Stacked => "Stacked" });
 
 const DEFAULT_SPECTRUM_SHARE: u32 = 60;
@@ -33,6 +36,10 @@ const DEFAULT_SPECTRUM_SHARE: u32 = 60;
 // Written only when changed, so settings files from upstream builds stay as they were.
 fn is_row(layout: &WindowLayout) -> bool {
     *layout == WindowLayout::Row
+}
+
+fn is_plain(backdrop: &Backdrop) -> bool {
+    *backdrop == Backdrop::Plain
 }
 
 fn is_default_share(share: &SpectrumShare) -> bool {
@@ -68,6 +75,8 @@ lossy::settings_struct! {
         pub layout: WindowLayout = WindowLayout::Row,
         #[serde(skip_serializing_if = "is_default_share")]
         pub spectrum_share: SpectrumShare = SpectrumShare::must(DEFAULT_SPECTRUM_SHARE),
+        #[serde(skip_serializing_if = "is_plain")]
+        pub backdrop: Backdrop = Backdrop::Plain,
     }
 }
 

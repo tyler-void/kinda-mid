@@ -4,9 +4,11 @@
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{SettingsHandle, WidthBasis};
 use crate::ui::widgets::pane_grid::{self, Content as PaneContent, Pane};
+use crate::visuals::halo::{HaloState, halo};
 use crate::visuals::registry::{VisualContent, VisualManager, VisualSlot};
-use iced::widget::{MouseArea, column, container, mouse_area, text};
+use iced::widget::{MouseArea, column, container, mouse_area, stack, text};
 use iced::{Element, Length};
+use std::cell::RefCell;
 
 #[derive(Debug, Clone)]
 pub enum VisualsMessage {
@@ -28,6 +30,8 @@ pub struct VisualsPage {
     grid: Vec<VisualSlot>,
     arrangement: Arrangement,
     share: u16,
+    // Some while the Halo backdrop is on.
+    halo: Option<RefCell<HaloState>>,
     hovered_pane: Option<Pane>,
 }
 
@@ -48,6 +52,7 @@ impl VisualsPage {
             grid: Vec::new(),
             arrangement: Arrangement::Row,
             share: 60,
+            halo: None,
             hovered_pane: None,
         }
     }
@@ -91,6 +96,26 @@ impl VisualsPage {
     }
 
     pub fn view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {
+        let visuals = self.visuals_view(reorder_enabled);
+        let Some(state) = &self.halo else {
+            return visuals;
+        };
+        let spectrum = self
+            .panes
+            .iter()
+            .find(|slot| slot.kind() == VisualKind::Spectrum)
+            .map(|slot| &slot.content);
+        stack![halo(state, spectrum), visuals].into()
+    }
+
+    /// Turns the Halo backdrop on or off; it keeps its clock while it stays on.
+    pub(in crate::ui) fn set_halo(&mut self, on: bool) {
+        if on != self.halo.is_some() {
+            self.halo = on.then(RefCell::default);
+        }
+    }
+
+    fn visuals_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {
         if self.panes.is_empty() {
             return container(text("enable some visuals to see them here (Ctrl+Shift+H)"))
                 .center(Length::Fill)

@@ -5,8 +5,8 @@ use crate::domain::routing::{CaptureMode, StreamIdentity};
 use crate::domain::visuals::VisualKind;
 use crate::infra::pipewire::{CaptureControl, CaptureView};
 use crate::persistence::settings::{
-    BUILTIN_THEME, BarAlignment, BarHeight, SettingsHandle, SpectrumShare, ThemeChoice, ThemeName,
-    VisualFrameRate, WindowLayout, clamp_bar_height,
+    BUILTIN_THEME, Backdrop, BarAlignment, BarHeight, SettingsHandle, SpectrumShare, ThemeChoice,
+    ThemeName, VisualFrameRate, WindowLayout, clamp_bar_height,
 };
 use crate::ui::outputs::{BarMonitorOption, BarOutputs};
 use crate::ui::theme;
@@ -59,6 +59,7 @@ pub enum ConfigMessage {
     VisualFrameRateChanged(VisualFrameRate),
     DecorationsToggled(bool),
     LayoutChanged(WindowLayout),
+    BackdropChanged(Backdrop),
     SpectrumShareChanged(u32),
     BarModeToggled(bool),
     BarAlignmentChanged(BarAlignment),
@@ -161,6 +162,9 @@ impl ConfigPage {
             }
             ConfigMessage::DecorationsToggled(value) => settings.edit(|s| s.decorations = value),
             ConfigMessage::LayoutChanged(value) => settings.edit(|s| s.main_window.layout = value),
+            ConfigMessage::BackdropChanged(value) => {
+                settings.edit(|s| s.main_window.backdrop = value);
+            }
             ConfigMessage::SpectrumShareChanged(value) => {
                 let share = value.clamp(SpectrumShare::MIN, SpectrumShare::MAX);
                 settings.edit(|s| s.main_window.spectrum_share = SpectrumShare::must(share));
@@ -309,6 +313,7 @@ impl ConfigPage {
             pick("Frame rate", VisualFrameRate::ALL, data.visual_frame_rate, FrameRate);
             toggle("Window decorations", data.decorations, Decorations);
             pick("Layout", WindowLayout::ALL, window.layout, ConfigMessage::LayoutChanged);
+            pick("Backdrop", Backdrop::ALL, window.backdrop, ConfigMessage::BackdropChanged);
         );
         if window.layout == WindowLayout::Stacked {
             let share = window.spectrum_share.get();

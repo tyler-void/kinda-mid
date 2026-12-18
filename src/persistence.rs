@@ -55,8 +55,8 @@ impl PendingWrite {
 pub mod settings {
     pub use super::palette::PaletteSettings;
     pub use super::schema::{
-        BarAlignment, BarHeight, MainWindowSettings, SpectrumShare, UiSettings, VisualFrameRate,
-        WindowLayout, clamp_bar_height,
+        Backdrop, BarAlignment, BarHeight, MainWindowSettings, SpectrumShare, UiSettings,
+        VisualFrameRate, WindowLayout, clamp_bar_height,
     };
     pub use super::store::{SettingsHandle, Snapshot};
     pub use super::theme::{BUILTIN_THEME, ThemeChoice, ThemeFile, ThemeName};

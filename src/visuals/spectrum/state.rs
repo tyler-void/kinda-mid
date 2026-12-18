@@ -74,6 +74,8 @@ crate::macros::default_struct! {
     pub(crate) struct SpectrumState {
         settings: SpectrumSettings = SpectrumSettings::default(),
         palette: [Color; PALETTE_SIZE] = palettes::spectrum::COLORS,
+        // Low-end level for the Halo backdrop, 0..1 on the displayed level scale.
+        bass: f32 = 0.0,
         // The theme's `spectrum_line`; `None` draws the main line in the theme's text colour.
         line_color: Option<Color> = None,
         stop_positions: [f32; RAMP_SIZE] = palettes::spectrum::DEFAULT_POSITIONS,
@@ -113,6 +115,12 @@ impl SpectrumState {
 
     crate::visuals::palette_setter!(spectrum, ramp => geometry);
 
+    /// How loud the low end is (30-120 Hz) on the displayed scale, squared so only strong
+    /// bass registers: 0 when silent, 1 at the top of the display.
+    pub(in crate::visuals) fn bass(&self) -> f32 {
+        self.bass
+    }
+
     pub(in crate::visuals) fn set_line_color(&mut self, color: Option<Color>) {
         if self.line_color != color {
             self.line_color = color;
@@ -134,6 +142,7 @@ impl SpectrumState {
         }
         self.effective_range = None;
         self.auto_range = AutoRange::default();
+        self.bass = 0.0;
         self.peak = None;
         self.geometry.invalidate();
     }
@@ -208,6 +217,12 @@ impl SpectrumState {
             ))
         });
         self.db_range = self.level_range(snap, slots, &bands, (min_f, max_f));
+        self.bass = slots
+            .iter()
+            .zip(weightings)
+            .find_map(|(slot, weighting)| Some(trace_db(&snap.traces[(*slot)?], weighting)))
+            .and_then(|db| bass_db(bins, db, snap.floor_db))
+            .map_or(0.0, |db| level(db, self.db_range).powi(2));
         let (settings, db_range) = (&self.settings, self.db_range);
 
         for ((((points, spare), trace), weighting), bands) in self
@@ -694,6 +709,20 @@ fn level(db: f32, (low, high): (f32, f32)) -> f32 {
 
 /// The displayed frequency range: the settings' minimum and maximum (a maximum at or below the
 /// minimum means up to `top`, the highest bin), kept at least `min_factor` wide.
+const BASS_HZ: (f32, f32) = (30.0, 120.0);
+
+// Mean power over the bass bins in dB, or None when they are all at the capture floor.
+fn bass_db(bins: &[f32], db: &[f32], capture_floor: f32) -> Option<f32> {
+    let (power, count) = bins
+        .iter()
+        .zip(db)
+        .filter(|&(&f, &m)| (BASS_HZ.0..=BASS_HZ.1).contains(&f) && m > capture_floor)
+        .fold((0.0_f64, 0_u32), |(sum, n), (_, &m)| {
+            (sum + 10f64.powf(f64::from(m) / 10.0), n + 1)
+        });
+    (count > 0).then(|| (10.0 * (power / f64::from(count)).log10()) as f32)
+}
+
 fn display_range(settings: &SpectrumSettings, top: f32, min_factor: f32) -> (f32, f32) {
     let min_f = settings.min_frequency.get().clamp(1.0, top / min_factor);
     let wanted = settings.max_frequency.get();

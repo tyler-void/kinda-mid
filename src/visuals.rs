@@ -173,6 +173,7 @@ pub mod options {
     }
 }
 
+pub mod halo;
 pub mod palettes;
 pub mod registry;
 pub mod render {

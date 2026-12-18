@@ -5,8 +5,8 @@ use super::message::{self, Message};
 use super::{ActiveSettings, UiApp};
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{
-    BarAlignment, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings, WindowLayout,
-    clamp_bar_height,
+    Backdrop, BarAlignment, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings,
+    WindowLayout, clamp_bar_height,
 };
 use crate::ui::visuals::Arrangement;
 use crate::ui::widgets::scroll_glow::ScrollGlow;
@@ -274,7 +274,14 @@ impl UiApp {
         });
         let arrangement = self.arrangement();
         self.visuals_page.arrange(arrangement);
+        self.visuals_page.set_halo(self.halo_on());
         Task::batch(tasks)
+    }
+
+    /// The Halo backdrop belongs to the main window, not the bar.
+    pub(super) fn halo_on(&self) -> bool {
+        let settings = &self.settings_handle.borrow().data;
+        settings.main_window.backdrop == Backdrop::Halo && !self.main_window.is_bar()
     }
 
     /// The main window's arrangement from the settings; the bar is always a row.
