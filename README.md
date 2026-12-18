@@ -107,6 +107,12 @@ The look in the animation:
 - Theme: `spectrum_line` sets the spectrum's line colour (for example
   `"#F5C2E7"`).
 
+The complete configuration behind the animation, with its Catppuccin Mocha Pink
+theme, is in [`docs/sample-config/`](docs/sample-config/). To use it, copy
+`settings.json` and `themes/` into your settings folder while kinda-mid is
+closed. Its window is sized for a 3440×1440 screen: change `main_window.width`
+and `height` to fit yours.
+
 Values outside the GUI's ranges are accepted; unknown keys are logged and
 dropped. To reset, delete `settings.json` while kinda-mid is closed.
 

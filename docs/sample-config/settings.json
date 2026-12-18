@@ -1,0 +1,135 @@
+{
+  "visuals": {
+    "modules": {
+      "loudness": {
+        "enabled": false,
+        "config": {
+          "left_mode": "true_peak",
+          "right_mode": "lufs_short_term"
+        }
+      },
+      "oscilloscope": {
+        "enabled": true,
+        "config": {
+          "segment_duration": 0.05,
+          "trigger_mode": {
+            "Stable": {
+              "num_cycles": 2
+            }
+          },
+          "trigger_source": "none",
+          "channel_1": "mid",
+          "channel_2": "none",
+          "persistence_time_constant": 0.0,
+          "stacked": false,
+          "line_width": 1.5
+        }
+      },
+      "waveform": {
+        "enabled": false,
+        "config": {
+          "scroll_speed": 200.0,
+          "band_db_floor": -50.0,
+          "channel_1": "mid",
+          "channel_2": "none",
+          "color_mode": "frequency",
+          "history_mode": "rms_fast",
+          "looping": false
+        }
+      },
+      "spectrogram": {
+        "enabled": false,
+        "config": {
+          "fft_size": 4096,
+          "hop_size": 256,
+          "window": "hann",
+          "use_reassignment": true,
+          "zero_padding_factor": 1,
+          "source": "mid",
+          "frequency_scale": "logarithmic",
+          "floor_db": -120.0,
+          "tilt_db": 4.5,
+          "piano_roll_overlay": "off",
+          "rotation": 0,
+          "looping": false
+        }
+      },
+      "spectrum": {
+        "enabled": true,
+        "config": {
+          "fft_size": 8192,
+          "hop_size": 512,
+          "window": "hann",
+          "averaging": {
+            "mode": "none"
+          },
+          "source": "mid",
+          "secondary_source": "none",
+          "floor_db": -90.0,
+          "tilt_db": 0.0,
+          "frequency_scale": "logarithmic",
+          "reverse_frequency": false,
+          "rotation": 0,
+          "show_grid": true,
+          "peak_label": "off",
+          "display_mode": "smooth",
+          "weighting_mode": "raw",
+          "secondary_weighting_mode": "a_weighted",
+          "bar_count": 64,
+          "bar_gap": 0.16,
+          "smooth_points": 100,
+          "min_frequency": 20.0,
+          "max_frequency": 20000.0,
+          "auto_range": true,
+          "auto_range_span_db": 30.0,
+          "line_width": 1.5
+        }
+      },
+      "stereometer": {
+        "enabled": true,
+        "config": {
+          "segment_duration": 0.02,
+          "target_sample_count": 2000,
+          "correlation_window": 0.3,
+          "dot_radius": 1.0,
+          "mode": "dot_cloud",
+          "scale": "scaled",
+          "rotation": -1,
+          "flip": true,
+          "unipolar": true,
+          "correlation_meter": "single_band",
+          "correlation_meter_side": "right"
+        }
+      }
+    },
+    "order": [
+      "spectrum",
+      "oscilloscope",
+      "stereometer",
+      "loudness",
+      "waveform",
+      "spectrogram"
+    ],
+    "width_basis": {
+      "oscilloscope": 1150.0,
+      "spectrum": 1720.0,
+      "stereometer": 570.0
+    }
+  },
+  "visual_frame_rate": "display",
+  "decorations": true,
+  "main_window": {
+    "width": 1718,
+    "height": 1408,
+    "layout": "stacked",
+    "backdrop": "lava"
+  },
+  "bar": {
+    "enabled": false,
+    "alignment": "bottom",
+    "height": 100
+  },
+  "capture_mode": "applications",
+  "last_device_name": null,
+  "theme": "catppuccin-mocha-pink"
+}

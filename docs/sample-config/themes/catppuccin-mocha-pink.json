@@ -1,0 +1,37 @@
+{
+  "name": "Catppuccin Mocha Pink",
+  "author": "Tyler",
+  "background": "#1E1E2E",
+  "palettes": {
+    "spectrum": {
+      "stops": [
+        "#F5C2E700",
+        "#F5C2E70A",
+        "#F5C2E716",
+        "#F5C2E726",
+        "#F5C2E73A",
+        "#F5C2E7"
+      ]
+    },
+    "oscilloscope": {
+      "stops": [
+        "#F5C2E7",
+        "#CBA6F7"
+      ]
+    },
+    "stereometer": {
+      "stops": [
+        "#F5C2E7",
+        "#181825",
+        "#6C7086",
+        "#A6E3A1",
+        "#F38BA8",
+        "#F38BA8",
+        "#A6E3A1",
+        "#89B4FA",
+        "#6C708640"
+      ]
+    }
+  },
+  "spectrum_line": "#F5C2E7"
+}
