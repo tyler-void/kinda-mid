@@ -19,6 +19,26 @@ pub fn clamp_bar_height(height: u32) -> BarHeight {
     BarHeight::must(height.clamp(BarHeight::MIN, BarHeight::MAX))
 }
 
+crate::macros::bounded! {
+    /// The spectrum's share of the window height in the stacked layout, in percent.
+    pub struct SpectrumShare(u32) in 20..=85;
+}
+
+// Row: every visual side by side (upstream). Stacked: the spectrum spans the top and the
+// other visuals share the row beneath it.
+crate::macros::choice_enum!(#[derive(Default)] pub enum WindowLayout { #[default] Row => "Row", Stacked => "Stacked" });
+
+const DEFAULT_SPECTRUM_SHARE: u32 = 60;
+
+// Written only when changed, so settings files from upstream builds stay as they were.
+fn is_row(layout: &WindowLayout) -> bool {
+    *layout == WindowLayout::Row
+}
+
+fn is_default_share(share: &SpectrumShare) -> bool {
+    share.get() == DEFAULT_SPECTRUM_SHARE
+}
+
 crate::macros::choice_enum!(#[derive(Default)] pub enum BarAlignment { Top => "Top", #[default] Bottom => "Bottom" });
 crate::macros::choice_enum!(#[derive(Default)] pub enum VisualFrameRate {
     Fps30 => "30 FPS",
@@ -40,10 +60,14 @@ impl VisualFrameRate {
 }
 
 lossy::settings_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
     pub struct MainWindowSettings {
         pub width: u32 = MAIN_WINDOW_DEFAULT_WIDTH,
         pub height: u32 = MAIN_WINDOW_DEFAULT_HEIGHT,
+        #[serde(skip_serializing_if = "is_row")]
+        pub layout: WindowLayout = WindowLayout::Row,
+        #[serde(skip_serializing_if = "is_default_share")]
+        pub spectrum_share: SpectrumShare = SpectrumShare::must(DEFAULT_SPECTRUM_SHARE),
     }
 }
 
@@ -124,6 +148,24 @@ mod tests {
 
     fn load(value: Value) -> UiSettings {
         lossy::settings(value, UiSettings::SCOPE, UiSettings::read_fields)
+    }
+
+    #[test]
+    fn window_layout_loads_with_a_bounded_spectrum_share() {
+        let defaults = load(serde_json::json!({})).main_window;
+        assert_eq!(defaults.layout, WindowLayout::Row);
+        assert_eq!(defaults.spectrum_share.get(), 60);
+        let stacked = load(serde_json::json!({
+            "main_window": {"width": 1700, "layout": "stacked", "spectrum_share": 55}
+        }))
+        .main_window;
+        assert_eq!(
+            (stacked.width, stacked.layout, stacked.spectrum_share.get()),
+            (1700, WindowLayout::Stacked, 55)
+        );
+        // Out of range is dropped to the default, not clamped into a surprise.
+        let wild = load(serde_json::json!({"main_window": {"spectrum_share": 99}})).main_window;
+        assert_eq!(wild.spectrum_share.get(), 60);
     }
 
     #[test]

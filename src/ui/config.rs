@@ -5,8 +5,8 @@ use crate::domain::routing::{CaptureMode, StreamIdentity};
 use crate::domain::visuals::VisualKind;
 use crate::infra::pipewire::{CaptureControl, CaptureView};
 use crate::persistence::settings::{
-    BUILTIN_THEME, BarAlignment, BarHeight, SettingsHandle, ThemeChoice, ThemeName,
-    VisualFrameRate, clamp_bar_height,
+    BUILTIN_THEME, BarAlignment, BarHeight, SettingsHandle, SpectrumShare, ThemeChoice, ThemeName,
+    VisualFrameRate, WindowLayout, clamp_bar_height,
 };
 use crate::ui::outputs::{BarMonitorOption, BarOutputs};
 use crate::ui::theme;
@@ -58,6 +58,8 @@ pub enum ConfigMessage {
     BgPalette(PaletteEvent),
     VisualFrameRateChanged(VisualFrameRate),
     DecorationsToggled(bool),
+    LayoutChanged(WindowLayout),
+    SpectrumShareChanged(u32),
     BarModeToggled(bool),
     BarAlignmentChanged(BarAlignment),
     BarHeightChanged(u32),
@@ -158,6 +160,11 @@ impl ConfigPage {
                 settings.edit(|s| s.visual_frame_rate = rate);
             }
             ConfigMessage::DecorationsToggled(value) => settings.edit(|s| s.decorations = value),
+            ConfigMessage::LayoutChanged(value) => settings.edit(|s| s.main_window.layout = value),
+            ConfigMessage::SpectrumShareChanged(value) => {
+                let share = value.clamp(SpectrumShare::MIN, SpectrumShare::MAX);
+                settings.edit(|s| s.main_window.spectrum_share = SpectrumShare::must(share));
+            }
             ConfigMessage::BarModeToggled(value) => settings.edit(|s| s.bar.enabled = value),
             ConfigMessage::BarAlignmentChanged(value) => {
                 settings.edit(|s| s.bar.alignment = value);
@@ -297,10 +304,23 @@ impl ConfigPage {
             DecorationsToggled as Decorations, VisualFrameRateChanged as FrameRate,
         };
         let data = &self.settings.borrow().data;
-        let content = form!(
+        let window = data.main_window;
+        let mut content = form!(
             pick("Frame rate", VisualFrameRate::ALL, data.visual_frame_rate, FrameRate);
             toggle("Window decorations", data.decorations, Decorations);
+            pick("Layout", WindowLayout::ALL, window.layout, ConfigMessage::LayoutChanged);
         );
+        if window.layout == WindowLayout::Stacked {
+            let share = window.spectrum_share.get();
+            let range = SliderRange::new(SpectrumShare::MIN as f32, SpectrumShare::MAX as f32, 1.0);
+            content = content.push(slider!(
+                "Spectrum height",
+                share as f32,
+                range,
+                |value| ConfigMessage::SpectrumShareChanged(value.round() as u32),
+                format!("{share}%")
+            ));
+        }
         card("Global", content)
     }
 

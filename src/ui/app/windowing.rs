@@ -5,8 +5,10 @@ use super::message::{self, Message};
 use super::{ActiveSettings, UiApp};
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{
-    BarAlignment, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings, clamp_bar_height,
+    BarAlignment, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings, WindowLayout,
+    clamp_bar_height,
 };
+use crate::ui::visuals::Arrangement;
 use crate::ui::widgets::scroll_glow::ScrollGlow;
 use crate::visuals::registry::VisualContent;
 use iced::{Size, Task, exit, window};
@@ -270,7 +272,20 @@ impl UiApp {
         self.visuals_page.show_slots(manager.slots(), |kind| {
             has_window(&self.popout_windows, kind)
         });
+        let arrangement = self.arrangement();
+        self.visuals_page.arrange(arrangement);
         Task::batch(tasks)
+    }
+
+    /// The main window's arrangement from the settings; the bar is always a row.
+    pub(super) fn arrangement(&self) -> Arrangement {
+        let settings = &self.settings_handle.borrow().data;
+        match settings.main_window.layout {
+            WindowLayout::Stacked if !self.main_window.is_bar() => {
+                Arrangement::Stacked(settings.main_window.spectrum_share.get() as u16)
+            }
+            _ => Arrangement::Row,
+        }
     }
 
     pub(super) fn title(&self, window_id: window::Id) -> String {
@@ -351,8 +366,13 @@ impl UiApp {
         }
 
         let (width, height) = persisted_window_size(new_size);
-        let settings = MainWindowSettings { width, height };
-        self.settings_handle.observe(|s| s.main_window = settings);
+        self.settings_handle.observe(|s| {
+            s.main_window = MainWindowSettings {
+                width,
+                height,
+                ..s.main_window
+            }
+        });
         Task::none()
     }
 

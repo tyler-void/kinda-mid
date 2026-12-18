@@ -40,11 +40,14 @@ impl UiApp {
         if VisualKind::ALL.iter().any(toggled) {
             self.frames.borrow_mut().set_active(self.visuals_active());
         }
-        Task::batch([
+        let tasks = Task::batch([
             self.sync_main_window(was, now),
             self.sync_visual_windows(was, now),
             self.sync_settings_panel(old, new),
-        ])
+        ]);
+        let arrangement = self.arrangement();
+        self.visuals_page.arrange(arrangement);
+        tasks
     }
 
     fn sync_settings_panel(&mut self, old: &Snapshot, new: &Snapshot) -> Task<Message> {

@@ -5,7 +5,7 @@ use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{SettingsHandle, WidthBasis};
 use crate::ui::widgets::pane_grid::{self, Content as PaneContent, Pane};
 use crate::visuals::registry::{VisualContent, VisualManager, VisualSlot};
-use iced::widget::{MouseArea, container, mouse_area, text};
+use iced::widget::{MouseArea, column, container, mouse_area, text};
 use iced::{Element, Length};
 
 #[derive(Debug, Clone)]
@@ -23,7 +23,20 @@ pub(in crate::ui) fn visual_area(content: &VisualContent) -> MouseArea<'_, Visua
 pub struct VisualsPage {
     settings: SettingsHandle,
     panes: Vec<VisualSlot>,
+    // The stacked layout's top visual, taken out of the grid; `grid` is what the pane grid shows.
+    top: Option<VisualSlot>,
+    grid: Vec<VisualSlot>,
+    arrangement: Arrangement,
+    share: u16,
     hovered_pane: Option<Pane>,
+}
+
+/// How the main window arranges its visuals; the bar always uses a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrangement {
+    Row,
+    /// The spectrum on top, taking this percentage of the height.
+    Stacked(u16),
 }
 
 impl VisualsPage {
@@ -31,6 +44,10 @@ impl VisualsPage {
         Self {
             settings,
             panes: Vec::new(),
+            top: None,
+            grid: Vec::new(),
+            arrangement: Arrangement::Row,
+            share: 60,
             hovered_pane: None,
         }
     }
@@ -45,7 +62,8 @@ impl VisualsPage {
                 self.settings.edit(|s| s.visuals.width_basis.extend(bases));
             }
             VisualsMessage::PaneMoved(pane, to) => {
-                let mut shown: Vec<_> = self.panes.iter().map(VisualSlot::kind).collect();
+                // Indices count within the grid; the stacked top visual stays in its slot.
+                let mut shown: Vec<_> = self.grid.iter().map(VisualSlot::kind).collect();
                 let Some(from) = shown.iter().position(|&kind| kind == pane) else {
                     return;
                 };
@@ -78,9 +96,30 @@ impl VisualsPage {
                 .center(Length::Fill)
                 .into();
         }
+        let grid = self.grid_view(reorder_enabled);
+        let Some(top) = &self.top else {
+            return grid;
+        };
+        let share = self.share;
+        let top = mouse_area(
+            container(visual_area(&top.content))
+                .width(Length::Fill)
+                .height(Length::FillPortion(share)),
+        )
+        .on_enter(VisualsMessage::PaneHovered(Some(top.kind())))
+        .on_exit(VisualsMessage::PaneHovered(None));
+        if self.grid.is_empty() {
+            return top.into();
+        }
+        let bottom = container(grid)
+            .width(Length::Fill)
+            .height(Length::FillPortion(100 - share));
+        column![top, bottom].into()
+    }
 
+    fn grid_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {
         Element::new(pane_grid::PaneGrid::new(
-            &self.panes,
+            &self.grid,
             |visual| {
                 (
                     visual.kind(),
@@ -106,5 +145,27 @@ impl VisualsPage {
             .into_iter()
             .filter(|slot| slot.enabled && !exclude(slot.kind()));
         self.panes = shown.cloned().collect();
+        self.arrange(self.arrangement);
+    }
+
+    /// Splits the shown visuals for `arrangement`; the stacked layout needs a spectrum to put on top.
+    pub(in crate::ui) fn arrange(&mut self, arrangement: Arrangement) {
+        self.arrangement = arrangement;
+        let top = match arrangement {
+            Arrangement::Stacked(share) => {
+                self.share = share.clamp(1, 99);
+                self.panes
+                    .iter()
+                    .find(|slot| slot.kind() == VisualKind::Spectrum)
+            }
+            Arrangement::Row => None,
+        };
+        self.top = top.cloned();
+        self.grid = self
+            .panes
+            .iter()
+            .filter(|slot| Some(slot.kind()) != self.top.as_ref().map(VisualSlot::kind))
+            .cloned()
+            .collect();
     }
 }
