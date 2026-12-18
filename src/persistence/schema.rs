@@ -27,7 +27,8 @@ crate::macros::bounded! {
 // Row: every visual side by side (upstream). Stacked: the spectrum spans the top and the
 // other visuals share the row beneath it.
 // Plain: the theme's background. Halo: drifting lights that swell with the bass, under grain.
-crate::macros::choice_enum!(#[derive(Default)] pub enum Backdrop { #[default] Plain => "Plain", Halo => "Halo" });
+// Lava: the same colours as rising and sinking metaballs that merge on the beat.
+crate::macros::choice_enum!(#[derive(Default)] pub enum Backdrop { #[default] Plain => "Plain", Halo => "Halo", Lava => "Lava lamp" });
 
 crate::macros::choice_enum!(#[derive(Default)] pub enum WindowLayout { #[default] Row => "Row", Stacked => "Stacked" });
 

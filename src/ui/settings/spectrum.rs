@@ -22,6 +22,7 @@ const DECAY_RANGE: SliderRange = SliderRange::new(0.0, 120.0, 0.5);
 const BARS_RANGE: SliderRange = SliderRange::new(8.0, 128.0, 1.0);
 const SMOOTH_POINTS_RANGE: SliderRange = SliderRange::new(16.0, 400.0, 4.0);
 const AUTO_SPAN_RANGE: SliderRange = SliderRange::new(6.0, 60.0, 1.0);
+const LINE_WIDTH_RANGE: SliderRange = SliderRange::new(0.5, 4.0, 0.1);
 const GAP_RANGE: SliderRange = SliderRange::new(options::BarGap::MIN, options::BarGap::MAX, 0.05);
 
 crate::macros::choice_enum!(pub(in crate::ui) enum AvgMode {
@@ -97,6 +98,7 @@ settings_messages!(pane, settings, value {
     SmoothPoints(usize) => set(&mut settings.smooth_points, value);
     AutoRange(bool) => set(&mut settings.auto_range, value);
     AutoRangeSpan(f32) => settings.auto_range_span_db.set(value);
+    LineWidth(f32) => settings.line_width.set(value);
 });
 
 settings_view! {
@@ -134,6 +136,7 @@ settings_view! {
     "View" => form!(
         pick("Frequency scale", FrequencyScale::ALL, settings.frequency_scale, Scale);
         pick("Display", SpectrumDisplayMode::ALL, settings.display_mode, Display);
+        slider!("Line width", settings.line_width.get(), LINE_WIDTH_RANGE, LineWidth, "{:.1} px");
         pick("Averaging", AvgMode::ALL, avg_mode, Averaging);
         averaging;
         slider!("Noise floor", settings.floor_db.get(), DB_FLOOR_RANGE, FloorDb, "{:.0} dB");

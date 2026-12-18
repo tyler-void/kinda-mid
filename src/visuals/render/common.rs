@@ -167,6 +167,29 @@ pub(crate) fn fill_rect(r: &mut Renderer, bounds: Rectangle, color: Color) {
     fill_bordered_rect(r, bounds, color, Border::default(), true);
 }
 
+/// A rectangle shaded from `top` at its upper edge to `bottom` at its lower edge.
+pub(crate) fn fill_vertical_gradient(
+    r: &mut Renderer,
+    bounds: Rectangle,
+    top: Color,
+    bottom: Color,
+) {
+    use iced::advanced::{Renderer as _, renderer::Quad};
+    use iced::gradient::{Gradient, Linear};
+    // iced measures the angle from straight up, so half a turn runs top to bottom.
+    let gradient = Linear::new(iced::Radians::PI)
+        .add_stop(0.0, top)
+        .add_stop(1.0, bottom);
+    r.fill_quad(
+        Quad {
+            bounds,
+            snap: true,
+            ..Default::default()
+        },
+        Gradient::Linear(gradient),
+    );
+}
+
 pub(crate) fn fill_bordered_rect(
     r: &mut Renderer,
     bounds: Rectangle,
@@ -380,9 +403,43 @@ pub fn extend_filled_line(
     fill: [[f32; 4]; 2],
     clip: ClipTransform,
 ) {
-    let mut push_fill = |p0, p1| {
+    extend_filled_line_faded(out, pts, baseline, stroke, line, fill, clip, 0.0);
+}
+
+/// `extend_filled_line` whose ends dissolve: alpha ramps from 0 at either end of the trace to
+/// full over `fade` (a share of the trace's width), so it fades out instead of stopping.
+#[allow(clippy::too_many_arguments)]
+pub fn extend_filled_line_faded(
+    out: &mut Vec<SdfInstance>,
+    pts: &[(f32, f32)],
+    baseline: f32,
+    stroke: f32,
+    line: [f32; 4],
+    fill: [[f32; 4]; 2],
+    clip: ClipTransform,
+    fade: f32,
+) {
+    let (Some(&(left, _)), Some(&(right, _))) = (pts.first(), pts.last()) else {
+        return;
+    };
+    let span = (right - left).max(1.0) * fade;
+    let weight = |x: f32| {
+        if fade <= 0.0 {
+            1.0
+        } else {
+            ((x - left).min(right - x) / span).clamp(0.0, 1.0)
+        }
+    };
+    let scaled = |color: [f32; 4], x: f32| crate::util::color::rgba_scale_alpha(color, weight(x));
+    let mut push_fill = |p0: (f32, f32), p1: (f32, f32)| {
+        let x = (p0.0 + p1.0) * 0.5;
         out.push(baseline_segment_instance(
-            p0, p1, baseline, clip, fill, true,
+            p0,
+            p1,
+            baseline,
+            clip,
+            [scaled(fill[0], x), scaled(fill[1], x)],
+            true,
         ))
     };
     for &[p0, p1] in pts.array_windows() {
@@ -395,7 +452,14 @@ pub fn extend_filled_line(
             push_fill(p0, p1);
         }
     }
-    extend_aa_line_list(out, pts, stroke, line, clip);
+    let width = stroke.max(0.1);
+    for &[p0, p1] in pts.array_windows() {
+        let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+        if (dx * dx + dy * dy) >= 1e-8 {
+            let colors = [scaled(line, p0.0), scaled(line, p1.0)];
+            out.push(line_instance(p0, p1, colors[0], colors[1], width, clip));
+        }
+    }
 }
 
 #[derive(Default)]

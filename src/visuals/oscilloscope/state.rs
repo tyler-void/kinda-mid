@@ -96,6 +96,7 @@ impl OscilloscopeState {
                 slots: self.snapshot.slots,
                 samples: Arc::clone(&self.snapshot.samples),
                 colors: self.palette.map(color_to_rgba),
+                line_width: self.settings.line_width.get().clamp(0.5, 4.0),
             })
         })
     }

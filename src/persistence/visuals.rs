@@ -202,6 +202,8 @@ visual_settings!(OscilloscopeSettings from OscilloscopeConfig {
 } extra {
     persistence_time_constant: Seconds = Seconds::must(0.0),
     stacked: bool = false,
+    // The trace's stroke in logical pixels.
+    line_width: Finite = Finite::must(1.0),
 });
 
 visual_settings!(WaveformSettings from WaveformConfig {
@@ -247,6 +249,8 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
     // between `floor_db` and 0 dB, never narrower than `auto_range_span_db`.
     auto_range: bool = false,
     auto_range_span_db: Finite = Finite::must(30.0),
+    // The main line's stroke in logical pixels.
+    line_width: Finite = Finite::must(1.0),
 });
 
 visual_settings!(SpectrogramSettings from SpectrogramConfig {

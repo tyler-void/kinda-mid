@@ -37,6 +37,9 @@ pub struct SpectrumParams {
     pub turn: QuarterTurn,
     pub bar_count: usize,
     pub bar_gap: f32,
+    pub line_width: f32,
+    // The plot's share of the height; the curve may sink below it into the rest.
+    pub plot_fraction: f32,
 }
 
 impl SpectrumParams {
@@ -47,13 +50,19 @@ impl SpectrumParams {
             pack_f32_pair(self.line_color[0], self.line_color[1]),
             pack_f32_pair(self.line_color[2], self.line_color[3]),
             pack_f32_pair(self.secondary_line_color[0], self.secondary_line_color[1]),
-            pack_f32_pair(self.secondary_line_color[2], self.secondary_line_color[3]),
+            pack_f32_pair(self.secondary_line_color[2], self.secondary_line_color[3])
+                ^ u64::from(self.line_width.to_bits()),
         ]
     }
 
     fn build_vertices(&self, scratch: &mut GeometryScratch) {
         let bounds = self.turn.frame(self.bounds);
         let clip = ClipTransform::from_bounds(bounds);
+        // Levels map onto the plot; anything below its floor lands in the space under it.
+        let bounds = Rectangle {
+            height: bounds.height * self.plot_fraction,
+            ..bounds
+        };
 
         match self.display_mode {
             SpectrumDisplayMode::Line => self.build_lines(scratch, clip, bounds, false),
@@ -97,16 +106,22 @@ impl SpectrumParams {
         let ramp =
             |point: (f32, f32)| self.ramp_color((baseline - point.1) / (baseline - bounds.y));
         let mut c0 = points.first().copied().map_or([0.0; 4], ramp);
+        // The fill stops at the floor: where the curve sinks below it, only the line goes on.
+        let above = |p: (f32, f32)| (p.0, p.1.min(baseline));
         for &[p0, p1] in points.array_windows() {
+            let (p0, p1) = (above(p0), above(p1));
             let c1 = ramp(p1);
             if c0[3] > 0.0 || c1[3] > 0.0 {
+                // The fill fades out toward the floor, so it glows under the line and leaves
+                // no hard bottom edge to the plot.
+                let color = lerp_rgba(c0, c1, 0.5);
                 vertices.push(baseline_segment_instance(
                     p0,
                     p1,
                     baseline,
                     clip,
-                    [c0, c1],
-                    false,
+                    [color, rgba_scale_alpha(color, 0.0)],
+                    true,
                 ));
             }
             c0 = c1;
@@ -118,7 +133,7 @@ impl SpectrumParams {
             self.secondary_line_color,
             clip,
         );
-        extend_aa_line_list(vertices, points, LINE_THICKNESS, self.line_color, clip);
+        extend_aa_line_list(vertices, points, self.line_width, self.line_color, clip);
     }
 
     fn build_bars(&self, verts: &mut Vec<SdfInstance>, clip: ClipTransform, bounds: Rectangle) {
@@ -212,7 +227,9 @@ fn spline(knots: &[[f32; 2]]) -> Vec<[f32; 2]> {
         for step in 0..SMOOTH_SUBDIVISIONS {
             let t = step as f32 / SMOOTH_SUBDIVISIONS as f32;
             let [x, y] = catmull_rom(p0, p1, p2, p3, t);
-            out.push([x.clamp(first[0], last[0]), y.clamp(0.0, 1.0)]);
+            // Knots below the floor (negative) stay below it; the top stays inside.
+            let floor = p1[1].min(p2[1]).min(0.0);
+            out.push([x.clamp(first[0], last[0]), y.clamp(floor, 1.0)]);
         }
     }
     out.push(last);

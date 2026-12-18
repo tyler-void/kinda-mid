@@ -10,10 +10,12 @@ use crate::util::color::rgba_scale_alpha;
 use crate::visuals::render::common::sdf_primitive;
 use crate::visuals::render::common::{
     ClipTransform, GeometryScratch, amplitude_y, bounds_fingerprint, decimate_line,
-    extend_filled_line, line_point_budget,
+    extend_filled_line_faded, line_point_budget,
 };
 
 const FILL_ALPHA: f32 = 0.3;
+// The share of the width, at each end, over which the trace fades out.
+const END_FADE: f32 = 0.08;
 
 #[derive(Debug, Clone)]
 pub struct OscilloscopeParams {
@@ -24,17 +26,18 @@ pub struct OscilloscopeParams {
     pub slots: [usize; TRACE_COUNT],
     pub samples: Arc<[f32]>,
     pub colors: [[f32; 4]; TRACE_COUNT],
+    pub line_width: f32,
 }
 
 impl OscilloscopeParams {
     fn build_vertices(&self, scratch: &mut GeometryScratch) {
-        const STROKE_WIDTH: f32 = 1.0;
-        const EDGE_INSET: f32 = STROKE_WIDTH * 0.5 + 0.5;
+        let stroke_width = self.line_width;
+        let edge_inset = stroke_width * 0.5 + 0.5;
 
         let samples_per_channel = self.samples_per_channel;
         let bounds = self.bounds;
         let clip = ClipTransform::from_bounds(bounds);
-        let trace = bounds.shrink(iced::padding::vertical(EDGE_INSET.min(bounds.height * 0.5)));
+        let trace = bounds.shrink(iced::padding::vertical(edge_inset.min(bounds.height * 0.5)));
         let baseline = amplitude_y(trace, 0.0);
         let step = bounds.width.max(1.0) / (samples_per_channel - 1) as f32;
 
@@ -61,17 +64,19 @@ impl OscilloscopeParams {
             );
             decimate_line(positions, line_point_budget(bounds.width));
 
-            extend_filled_line(
+            // The trace dissolves at both ends instead of stopping at the pane's edge.
+            extend_filled_line_faded(
                 vertices,
                 positions,
                 baseline,
-                STROKE_WIDTH,
+                stroke_width,
                 color,
                 [
                     rgba_scale_alpha(color, FILL_ALPHA),
                     rgba_scale_alpha(color, 0.0),
                 ],
                 clip,
+                END_FADE,
             );
         }
     }
@@ -81,7 +86,11 @@ sdf_primitive!(
     OscilloscopeParams,
     "Oscilloscope",
     |self| self.geometry.id,
-    Some(bounds_fingerprint(self.geometry.revision, self.bounds))
+    Some({
+        let mut fingerprint = bounds_fingerprint(self.geometry.revision, self.bounds);
+        fingerprint[0] ^= u64::from(self.line_width.to_bits()) << 1;
+        fingerprint
+    })
 );
 
 #[cfg(test)]
@@ -100,6 +109,7 @@ mod tests {
             slots: [0, 1],
             samples: (0..4096).map(|i| [1.0, -1.0][i % 2]).collect(),
             colors: [[1.0; 4]; TRACE_COUNT],
+            line_width: 1.0,
         };
         let mut scratch = GeometryScratch::default();
         params.build_vertices(&mut scratch);

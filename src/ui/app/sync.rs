@@ -47,7 +47,9 @@ impl UiApp {
         ]);
         let arrangement = self.arrangement();
         self.visuals_page.arrange(arrangement);
-        self.visuals_page.set_halo(self.halo_on());
+        let backdrop = self.halo_on();
+        self.visuals_page.set_halo(backdrop);
+        self.frames.borrow_mut().set_ambient(backdrop.is_some());
         tasks
     }
 

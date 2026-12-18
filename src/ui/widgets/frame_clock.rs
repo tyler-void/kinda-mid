@@ -101,6 +101,8 @@ pub(in crate::ui) struct FrameCoordinator {
     next_frame: Option<Instant>,
     heartbeat: FrameHeartbeat,
     can_quiesce: bool,
+    // An animated backdrop is shown: keep drawing through silence instead of going quiet.
+    ambient: bool,
 }
 
 impl FrameCoordinator {
@@ -112,11 +114,12 @@ impl FrameCoordinator {
             next_frame: None,
             heartbeat: FrameHeartbeat::default(),
             can_quiesce: false,
+            ambient: false,
         }
     }
 
     fn advance(&mut self, now: Instant) -> bool {
-        let suspended = self.meter.advance(now, self.can_quiesce);
+        let suspended = self.meter.advance(now, self.can_quiesce && !self.ambient);
         self.can_quiesce = true;
         self.heartbeat.set_suspended(suspended);
         suspended
@@ -178,6 +181,13 @@ impl FrameCoordinator {
     pub(in crate::ui) fn set_active(&mut self, active: bool) {
         self.meter.set_active(active);
         self.restart(!active);
+    }
+
+    /// Keeps frames coming through silence while an animated backdrop is shown.
+    pub(in crate::ui) fn set_ambient(&mut self, ambient: bool) {
+        if crate::util::set_if_changed(&mut self.ambient, ambient) && ambient {
+            self.wake();
+        }
     }
 
     pub(in crate::ui) fn set_paused(&mut self, paused: bool) {

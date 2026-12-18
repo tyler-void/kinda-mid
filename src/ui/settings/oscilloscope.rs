@@ -20,6 +20,7 @@ settings_pane!(
 
 const DURATION_RANGE: SliderRange = SliderRange::new(0.005, 0.1, 0.001);
 const PERSISTENCE_RANGE: SliderRange = SliderRange::new(0.0, 1.0, 0.01);
+const LINE_WIDTH_RANGE: SliderRange = SliderRange::new(0.5, 4.0, 0.1);
 const CYCLES_RANGE: SliderRange = SliderRange::new(1.0, 4.0, 1.0);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +38,7 @@ impl fmt::Display for TriggerSourceChoice {
 settings_messages!(pane, settings, value {
     SegmentDuration(f32) => settings.segment_duration.set(value);
     Persistence(f32) => settings.persistence_time_constant.set(value);
+    LineWidth(f32) => settings.line_width.set(value);
     Preset(TriggerPreset) => {
         let mode = match value {
             TriggerPreset::Stable => TriggerMode::Stable { num_cycles: pane.num_cycles },
@@ -92,6 +94,7 @@ settings_view! {
     "Trigger" => trigger;
     "Display" => form!(
         toggle("Stacked", settings.stacked, Stacked);
+        slider!("Line width", settings.line_width.get(), LINE_WIDTH_RANGE, LineWidth, "{:.1} px");
         slider!(
             "Persistence", settings.persistence_time_constant.get(), PERSISTENCE_RANGE,
             Persistence, fmt_ms(settings.persistence_time_constant.get(), 0)

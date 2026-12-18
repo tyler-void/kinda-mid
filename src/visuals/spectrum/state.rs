@@ -16,7 +16,7 @@ use crate::visuals::palettes::{
     self,
     spectrum::{SIZE as PALETTE_SIZE, slot},
 };
-use crate::visuals::render::common::{QuarterTurn, fill_rect, paragraph};
+use crate::visuals::render::common::{QuarterTurn, fill_rect, fill_vertical_gradient, paragraph};
 use crate::visuals::render::readout::{self, Inspect, Readout};
 use iced::advanced::Renderer as _;
 use iced::advanced::graphics::text::Paragraph;
@@ -28,10 +28,15 @@ use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
 const MAX_DB: f32 = 0.0;
+// The automatic range's top may rise past 0 dB: a band's level is its summed power, which loud,
+// dense music takes above full scale, and a capped top would flatten those peaks.
+const AUTO_CEILING_DB: f32 = 24.0;
 const MIN_TRACE_POINTS: usize = 2;
 // Lower ticks crowd together, and a tick at the 1 Hz edge reads as a bound.
 const MIN_GRID_HZ: f32 = 10.0;
 const GRID_LABEL_SIZE: f32 = 10.0;
+// The share of the plot's height, at the bottom, over which grid lines fade out.
+const GRID_FADE: f32 = 0.45;
 const GRID_LABEL_GAP: f32 = 6.0;
 const GRID_LABEL_PADDING_X: f32 = 4.0;
 const GRID_LABEL_PADDING_Y: f32 = 2.0;
@@ -74,8 +79,13 @@ crate::macros::default_struct! {
     pub(crate) struct SpectrumState {
         settings: SpectrumSettings = SpectrumSettings::default(),
         palette: [Color; PALETTE_SIZE] = palettes::spectrum::COLORS,
-        // Low-end level for the Halo backdrop, 0..1 on the displayed level scale.
-        bass: f32 = 0.0,
+        // The share of the widget's height the plot fills; below its floor the curve may keep
+        // falling (the stacked layout lets it sink behind the row beneath).
+        plot_fraction: f32 = 1.0,
+        // Bass, mid and treble levels for the backdrop, 0..1 on the displayed level scale.
+        voices: [f32; 3] = [0.0; 3],
+        // The mids in fine detail for the backdrop's strings, low to high, 0..1 like `voices`.
+        mid_detail: [f32; MID_DETAIL] = [0.0; MID_DETAIL],
         // The theme's `spectrum_line`; `None` draws the main line in the theme's text colour.
         line_color: Option<Color> = None,
         stop_positions: [f32; RAMP_SIZE] = palettes::spectrum::DEFAULT_POSITIONS,
@@ -115,10 +125,40 @@ impl SpectrumState {
 
     crate::visuals::palette_setter!(spectrum, ramp => geometry);
 
-    /// How loud the low end is (30-120 Hz) on the displayed scale, squared so only strong
-    /// bass registers: 0 when silent, 1 at the top of the display.
-    pub(in crate::visuals) fn bass(&self) -> f32 {
-        self.bass
+    /// How loud the bass (30-120 Hz), the mids where voices sit (250 Hz-4 kHz) and the treble
+    /// (4-16 kHz) are on the displayed scale: 0 when silent, 1 at the top of the display.
+    pub(in crate::visuals) fn voices(&self) -> [f32; 3] {
+        self.voices
+    }
+
+    /// The mids (250 Hz-4 kHz) at `MID_DETAIL` log-spaced points, low to high, on the same scale.
+    pub(in crate::visuals) fn mid_detail(&self) -> [f32; MID_DETAIL] {
+        self.mid_detail
+    }
+
+    /// Lets the curve sink below the plot's floor into the lower `below` share of the widget,
+    /// instead of resting on the floor; 0 keeps the plot filling the widget.
+    pub(crate) fn set_overflow(&mut self, below: f32) {
+        let fraction = (1.0 - below).clamp(0.2, 1.0);
+        if (fraction - self.plot_fraction).abs() > f32::EPSILON {
+            self.plot_fraction = fraction;
+            self.grid_layout_key = None;
+            self.geometry.invalidate();
+        }
+    }
+
+    // The plot on screen: the widget's top part, whose bottom edge is the level floor. The grid,
+    // peak label and hover readout all measure against it; only the curve may leave it.
+    fn plot_bounds(&self, bounds: Rectangle) -> Rectangle {
+        Rectangle {
+            height: bounds.height * self.plot_fraction,
+            ..bounds
+        }
+    }
+
+    // How far below the floor, in plot heights, the curve may go.
+    fn lowest(&self) -> f32 {
+        1.0 - self.plot_fraction.recip()
     }
 
     pub(in crate::visuals) fn set_line_color(&mut self, color: Option<Color>) {
@@ -142,7 +182,8 @@ impl SpectrumState {
         }
         self.effective_range = None;
         self.auto_range = AutoRange::default();
-        self.bass = 0.0;
+        self.voices = [0.0; 3];
+        self.mid_detail = [0.0; MID_DETAIL];
         self.peak = None;
         self.geometry.invalidate();
     }
@@ -186,7 +227,7 @@ impl SpectrumState {
         };
         let span = settings.auto_range_span_db.get();
         self.auto_range
-            .update(&mut levels, snap.elapsed, floor, MAX_DB, span)
+            .update(&mut levels, snap.elapsed, floor, AUTO_CEILING_DB, span)
     }
 
     pub fn apply_snapshot(&mut self, snap: &SpectrumSnapshot) {
@@ -217,13 +258,28 @@ impl SpectrumState {
             ))
         });
         self.db_range = self.level_range(snap, slots, &bands, (min_f, max_f));
-        self.bass = slots
+        let trace = slots
             .iter()
             .zip(weightings)
-            .find_map(|(slot, weighting)| Some(trace_db(&snap.traces[(*slot)?], weighting)))
-            .and_then(|db| bass_db(bins, db, snap.floor_db))
-            .map_or(0.0, |db| level(db, self.db_range).powi(2));
-        let (settings, db_range) = (&self.settings, self.db_range);
+            .find_map(|(slot, weighting)| Some(trace_db(&snap.traces[(*slot)?], weighting)));
+        self.voices = std::array::from_fn(|i| {
+            let (band, contrast) = VOICES[i];
+            trace
+                .and_then(|db| band_db(bins, db, snap.floor_db, band))
+                .map_or(0.0, |db| level(db, self.db_range).powf(contrast))
+        });
+        let (low, high) = VOICES[1].0;
+        self.mid_detail = std::array::from_fn(|k| {
+            let Some(db) = trace else { return 0.0 };
+            let f = low * (high / low).powf((k as f32 + 0.5) / MID_DETAIL as f32);
+            let m = value_at(bins, db, f);
+            if m > snap.floor_db {
+                level(m, self.db_range).powf(VOICES[1].1)
+            } else {
+                0.0
+            }
+        });
+        let (settings, db_range, lowest) = (&self.settings, self.db_range, self.lowest());
 
         for ((((points, spare), trace), weighting), bands) in self
             .points
@@ -247,9 +303,14 @@ impl SpectrumState {
             let points = Arc::get_mut(points).expect("unshared spectrum geometry");
             points.clear();
             match bands {
-                Some(bands) => {
-                    build_band_points_into(points, settings, (min_f, max_f), bands, db_range)
-                }
+                Some(bands) => build_band_points_into(
+                    points,
+                    settings,
+                    (min_f, max_f),
+                    bands,
+                    db_range,
+                    lowest,
+                ),
                 None => build_single_points_into(
                     points,
                     settings,
@@ -259,6 +320,7 @@ impl SpectrumState {
                     &self.x_cache,
                     &self.bin_octaves,
                     db_range,
+                    lowest,
                 ),
             }
         }
@@ -532,6 +594,8 @@ impl SpectrumState {
             turn: self.turn(),
             bar_count: settings.bar_count,
             bar_gap: settings.bar_gap.get(),
+            line_width: settings.line_width.get().clamp(LINE_WIDTH.0, LINE_WIDTH.1),
+            plot_fraction: self.plot_fraction,
         })
     }
 }
@@ -546,16 +610,17 @@ crate::visuals::visualization_widget!(Spectrum<Message>, SpectrumState, {
     });
 
     crate::macros::widget_method!(draw this; tree, r, th, _, layout, cursor, _ => {
-        let b = layout.bounds();
-        let inspection = tree.state.downcast_ref::<Inspect>().position(cursor, b);
+        let widget = layout.bounds();
         let mut state = this.state.borrow_mut();
+        let b = state.plot_bounds(widget);
+        let inspection = tree.state.downcast_ref::<Inspect>().position(cursor, b);
         state.inspected = inspection.is_some();
         let grid_range = state.effective_range.filter(|_| state.settings.show_grid);
         if let Some(range) = grid_range {
             state.layout_grid_labels(b, range);
         }
 
-        if let Some(params) = state.visual_params(b, th) {
+        if let Some(params) = state.visual_params(widget, th) {
             let peak_layout = state.place_peak(b).filter(|_| inspection.is_none());
             if let Some(range) = grid_range {
                 r.with_layer(b, |r| {
@@ -563,7 +628,7 @@ crate::visuals::visualization_widget!(Spectrum<Message>, SpectrumState, {
                     draw_grid_labels(r, th, b, &state);
                 });
             }
-            r.with_layer(b, |r| r.draw_primitive(b, params));
+            r.with_layer(widget, |r| r.draw_primitive(widget, params));
             if let Some((peak, layout)) = state.peak.as_ref().zip(peak_layout) {
                 let peak_color = state.palette[slot::PEAK];
                 let turn = state.turn();
@@ -667,6 +732,7 @@ fn build_single_points_into(
     x_cache: &[f32],
     bin_octaves: &[f32],
     db_range: (f32, f32),
+    lowest: f32,
 ) {
     let bins = &snap.frequency_bins;
     let tilt = settings.tilt_db.get();
@@ -675,7 +741,7 @@ fn build_single_points_into(
         let y = if m <= snap.floor_db {
             0.0
         } else {
-            level(m + tilt * octaves, db_range)
+            level_down_to(m + tilt * octaves, db_range, lowest)
         };
         if y.is_finite() {
             out.push([x, y]);
@@ -703,20 +769,38 @@ fn interior_bins(bins: &[f32], (min_f, max_f): (f32, f32)) -> Range<usize> {
     bins.partition_point(|&f| f <= min_f)..bins.partition_point(|&f| f < max_f)
 }
 
-fn level(db: f32, (low, high): (f32, f32)) -> f32 {
-    ((db - low) * (high - low).recip()).clamp(0.0, 1.0)
+fn level(db: f32, range: (f32, f32)) -> f32 {
+    level_down_to(db, range, 0.0)
+}
+
+// Like `level`, but a level under the range may go as low as `lowest` (negative: below the floor).
+fn level_down_to(db: f32, (low, high): (f32, f32), lowest: f32) -> f32 {
+    ((db - low) * (high - low).recip()).clamp(lowest.min(0.0), 1.0)
 }
 
 /// The displayed frequency range: the settings' minimum and maximum (a maximum at or below the
 /// minimum means up to `top`, the highest bin), kept at least `min_factor` wide.
-const BASS_HZ: (f32, f32) = (30.0, 120.0);
+/// How many points of the mids the backdrop's strings get (16 for each of 8 strings).
+pub(crate) const MID_DETAIL: usize = 128;
 
-// Mean power over the bass bins in dB, or None when they are all at the capture floor.
-fn bass_db(bins: &[f32], db: &[f32], capture_floor: f32) -> Option<f32> {
+/// The main line's stroke width limits, in logical pixels.
+pub(crate) const LINE_WIDTH: (f32, f32) = (0.5, 4.0);
+
+// Bass, mids and treble: the range in Hz, and the power the level is raised to. A power above 1
+// keeps quiet passages from registering; the treble, quieter than the loudest band in most music,
+// is taken as it is.
+const VOICES: [((f32, f32), f32); 3] = [
+    ((30.0, 120.0), 1.5),
+    ((250.0, 4_000.0), 1.5),
+    ((4_000.0, 16_000.0), 1.0),
+];
+
+// Mean power over the bins in `band` in dB, or None when they are all at the capture floor.
+fn band_db(bins: &[f32], db: &[f32], capture_floor: f32, band: (f32, f32)) -> Option<f32> {
     let (power, count) = bins
         .iter()
         .zip(db)
-        .filter(|&(&f, &m)| (BASS_HZ.0..=BASS_HZ.1).contains(&f) && m > capture_floor)
+        .filter(|&(&f, &m)| (band.0..=band.1).contains(&f) && m > capture_floor)
         .fold((0.0_f64, 0_u32), |(sum, n), (_, &m)| {
             (sum + 10f64.powf(f64::from(m) / 10.0), n + 1)
         });
@@ -811,11 +895,12 @@ fn build_band_points_into(
     range: (f32, f32),
     bands: &[(f32, f32)],
     db_range: (f32, f32),
+    lowest: f32,
 ) {
     let x_of = view_x(settings, range);
     out.extend(bands.iter().filter_map(|&(center, db)| {
         let y = if db.is_finite() {
-            level(db, db_range)
+            level_down_to(db, db_range, lowest)
         } else {
             0.0
         };
@@ -910,6 +995,7 @@ fn draw_grid_lines(
     let major_color = with_alpha(text_color, 0.25);
     let minor_color = with_alpha(text_color, 0.10);
     let turn = state.turn();
+    let upright = turn == QuarterTurn::default();
     let frame = turn.frame(bounds);
     let x_of = view_x(&state.settings, range);
 
@@ -924,12 +1010,28 @@ fn draw_grid_lines(
             .map(|label| label.bounds)
             .find(|label| label.x < x + 1.0 && x < label.x + label.width)
             .map_or(bottom..bottom, |label| label.y..label.y + label.height);
+        let color = if *major { major_color } else { minor_color };
         for (top, end) in [(frame.y, label.start), (label.end, bottom)] {
-            if top < end {
-                let line = Rectangle::new(Point::new(x, top), Size::new(1.0, end - top));
-                let color = if *major { major_color } else { minor_color };
-                fill_rect(r, turn.to_screen(bounds, line), color);
+            if top >= end {
+                continue;
             }
+            // Unturned, the lower part of each line fades out, so the plot has no floor edge.
+            let fade_from = (frame.y + frame.height * (1.0 - GRID_FADE)).max(top);
+            if !upright || fade_from >= end {
+                let line = Rectangle::new(Point::new(x, top), Size::new(1.0, end - top));
+                fill_rect(r, turn.to_screen(bounds, line), color);
+                continue;
+            }
+            if top < fade_from {
+                let line = Rectangle::new(Point::new(x, top), Size::new(1.0, fade_from - top));
+                fill_rect(r, line, color);
+            }
+            let fade = |y: f32| {
+                let t = ((y - fade_from) / (bottom - fade_from).max(1.0)).clamp(0.0, 1.0);
+                with_alpha(color, color.a * (1.0 - t))
+            };
+            let line = Rectangle::new(Point::new(x, fade_from), Size::new(1.0, end - fade_from));
+            fill_vertical_gradient(r, line, fade(fade_from), fade(end));
         }
     }
 }
@@ -1526,6 +1628,7 @@ mod tests {
             &[0.0, 0.5, 1.0],
             &[0.0; 4],
             (SpectrumSettings::default().floor_db.get(), MAX_DB),
+            0.0,
         );
 
         assert_eq!(points.len(), 2);

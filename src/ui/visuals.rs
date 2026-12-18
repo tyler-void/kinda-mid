@@ -6,7 +6,7 @@ use crate::persistence::settings::{SettingsHandle, WidthBasis};
 use crate::ui::widgets::pane_grid::{self, Content as PaneContent, Pane};
 use crate::visuals::halo::{HaloState, halo};
 use crate::visuals::registry::{VisualContent, VisualManager, VisualSlot};
-use iced::widget::{MouseArea, column, container, mouse_area, stack, text};
+use iced::widget::{MouseArea, Space, column, container, mouse_area, stack, text};
 use iced::{Element, Length};
 use std::cell::RefCell;
 
@@ -30,8 +30,9 @@ pub struct VisualsPage {
     grid: Vec<VisualSlot>,
     arrangement: Arrangement,
     share: u16,
-    // Some while the Halo backdrop is on.
+    // Some while a lit backdrop is on; the flag picks the lava lamp over the Halo.
     halo: Option<RefCell<HaloState>>,
+    lava: bool,
     hovered_pane: Option<Pane>,
 }
 
@@ -53,6 +54,7 @@ impl VisualsPage {
             arrangement: Arrangement::Row,
             share: 60,
             halo: None,
+            lava: false,
             hovered_pane: None,
         }
     }
@@ -105,14 +107,15 @@ impl VisualsPage {
             .iter()
             .find(|slot| slot.kind() == VisualKind::Spectrum)
             .map(|slot| &slot.content);
-        stack![halo(state, spectrum), visuals].into()
+        stack![halo(state, spectrum, self.lava), visuals].into()
     }
 
-    /// Turns the Halo backdrop on or off; it keeps its clock while it stays on.
-    pub(in crate::ui) fn set_halo(&mut self, on: bool) {
-        if on != self.halo.is_some() {
-            self.halo = on.then(RefCell::default);
+    /// Turns the lit backdrop on (`Some(lava)`) or off; it keeps its clock while it stays on.
+    pub(in crate::ui) fn set_halo(&mut self, backdrop: Option<bool>) {
+        if backdrop.is_some() != self.halo.is_some() {
+            self.halo = backdrop.map(|_| RefCell::default());
         }
+        self.lava = backdrop == Some(true);
     }
 
     fn visuals_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {
@@ -126,20 +129,22 @@ impl VisualsPage {
             return grid;
         };
         let share = self.share;
-        let top = mouse_area(
-            container(visual_area(&top.content))
-                .width(Length::Fill)
-                .height(Length::FillPortion(share)),
-        )
-        .on_enter(VisualsMessage::PaneHovered(Some(top.kind())))
-        .on_exit(VisualsMessage::PaneHovered(None));
+        let top = mouse_area(container(visual_area(&top.content)).width(Length::Fill))
+            .on_enter(VisualsMessage::PaneHovered(Some(top.kind())))
+            .on_exit(VisualsMessage::PaneHovered(None));
         if self.grid.is_empty() {
             return top.into();
         }
-        let bottom = container(grid)
-            .width(Length::Fill)
-            .height(Length::FillPortion(100 - share));
-        column![top, bottom].into()
+        // The spectrum spans the whole window behind the row, with its plot (and floor) in the top
+        // `share`, so dips can sink past the border instead of being cut. The row is drawn over it.
+        let upper = container(top).width(Length::Fill).height(Length::Fill);
+        let lower = column![
+            Space::new().height(Length::FillPortion(share)),
+            container(grid)
+                .width(Length::Fill)
+                .height(Length::FillPortion(100 - share)),
+        ];
+        stack![upper, lower].into()
     }
 
     fn grid_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {
@@ -186,6 +191,18 @@ impl VisualsPage {
             Arrangement::Row => None,
         };
         self.top = top.cloned();
+        // Only a spectrum stacked over other visuals has room to sink into.
+        let below = match (arrangement, &self.top) {
+            (Arrangement::Stacked(_), Some(_)) if self.panes.len() > 1 => {
+                1.0 - f32::from(self.share) / 100.0
+            }
+            _ => 0.0,
+        };
+        for slot in &self.panes {
+            if let VisualContent::Spectrum(state) = &slot.content {
+                state.borrow_mut().set_overflow(below);
+            }
+        }
         self.grid = self
             .panes
             .iter()

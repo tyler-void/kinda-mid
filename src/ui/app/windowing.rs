@@ -274,14 +274,21 @@ impl UiApp {
         });
         let arrangement = self.arrangement();
         self.visuals_page.arrange(arrangement);
-        self.visuals_page.set_halo(self.halo_on());
+        let backdrop = self.halo_on();
+        self.visuals_page.set_halo(backdrop);
+        self.frames.borrow_mut().set_ambient(backdrop.is_some());
         Task::batch(tasks)
     }
 
-    /// The Halo backdrop belongs to the main window, not the bar.
-    pub(super) fn halo_on(&self) -> bool {
+    /// The lit backdrop, `Some(lava)`, belongs to the main window, not the bar.
+    pub(super) fn halo_on(&self) -> Option<bool> {
         let settings = &self.settings_handle.borrow().data;
-        settings.main_window.backdrop == Backdrop::Halo && !self.main_window.is_bar()
+        match settings.main_window.backdrop {
+            _ if self.main_window.is_bar() => None,
+            Backdrop::Plain => None,
+            Backdrop::Halo => Some(false),
+            Backdrop::Lava => Some(true),
+        }
     }
 
     /// The main window's arrangement from the settings; the bar is always a row.
