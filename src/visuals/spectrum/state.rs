@@ -86,6 +86,9 @@ crate::macros::default_struct! {
         voices: [f32; 3] = [0.0; 3],
         // The mids in fine detail for the backdrop's strings, low to high, 0..1 like `voices`.
         mid_detail: [f32; MID_DETAIL] = [0.0; MID_DETAIL],
+        // Each voice's own automatic gain, so it swings fully whatever the mix's loudness.
+        gains: [VoiceGain; 3] = [VoiceGain::default(); 3],
+        attacks: BassAttack = BassAttack::default(),
         // The theme's `spectrum_line`; `None` draws the main line in the theme's text colour.
         line_color: Option<Color> = None,
         stop_positions: [f32; RAMP_SIZE] = palettes::spectrum::DEFAULT_POSITIONS,
@@ -184,6 +187,8 @@ impl SpectrumState {
         self.auto_range = AutoRange::default();
         self.voices = [0.0; 3];
         self.mid_detail = [0.0; MID_DETAIL];
+        self.gains = [VoiceGain::default(); 3];
+        self.attacks = BassAttack::default();
         self.peak = None;
         self.geometry.invalidate();
     }
@@ -262,19 +267,35 @@ impl SpectrumState {
             .iter()
             .zip(weightings)
             .find_map(|(slot, weighting)| Some(trace_db(&snap.traces[(*slot)?], weighting)));
+        // Each voice is measured against its own recent average and peak, not the display's
+        // scale: the scale's top is set by summed bands elsewhere, which squeezed the bass into
+        // the bottom third (measured 2026-12-18), and a mix's loudness would move it further.
+        let elapsed = snap.elapsed;
+        let mut scales = [None; 3];
         self.voices = std::array::from_fn(|i| {
-            let (band, contrast) = VOICES[i];
-            trace
-                .and_then(|db| band_db(bins, db, snap.floor_db, band))
-                .map_or(0.0, |db| level(db, self.db_range).powf(contrast))
+            let voice = trace.and_then(|db| band_db(bins, db, snap.floor_db, VOICES[i]));
+            scales[i] = voice.map(|db| self.gains[i].update(db, elapsed));
+            voice
+                .zip(scales[i])
+                .map_or(0.0, |(db, scale)| scale.level(db))
         });
-        let (low, high) = VOICES[1].0;
+        // The bass also follows its attacks: a sustained 808 holds its level nearly flat (the
+        // long FFT window smears each hit to under 1 dB), so level alone kept the wax swollen.
+        let attack = trace.map_or(0.0, |db| {
+            self.attacks
+                .update(bins, db, snap.floor_db, VOICES[0], elapsed)
+        });
+        self.voices[0] =
+            (BASS_LEVEL_WEIGHT * self.voices[0] + BASS_ATTACK_WEIGHT * attack).min(1.0);
+        let (low, high) = VOICES[1];
         self.mid_detail = std::array::from_fn(|k| {
-            let Some(db) = trace else { return 0.0 };
+            let (Some(db), Some(scale)) = (trace, scales[1]) else {
+                return 0.0;
+            };
             let f = low * (high / low).powf((k as f32 + 0.5) / MID_DETAIL as f32);
             let m = value_at(bins, db, f);
             if m > snap.floor_db {
-                level(m, self.db_range).powf(VOICES[1].1)
+                scale.level(m)
             } else {
                 0.0
             }
@@ -786,14 +807,110 @@ pub(crate) const MID_DETAIL: usize = 128;
 /// The main line's stroke width limits, in logical pixels.
 pub(crate) const LINE_WIDTH: (f32, f32) = (0.5, 4.0);
 
-// Bass, mids and treble: the range in Hz, and the power the level is raised to. A power above 1
-// keeps quiet passages from registering; the treble, quieter than the loudest band in most music,
-// is taken as it is.
-const VOICES: [((f32, f32), f32); 3] = [
-    ((30.0, 120.0), 1.5),
-    ((250.0, 4_000.0), 1.5),
-    ((4_000.0, 16_000.0), 1.0),
-];
+// Bass, mids and treble, in Hz.
+const VOICES: [(f32, f32); 3] = [(30.0, 120.0), (250.0, 4_000.0), (4_000.0, 16_000.0)];
+
+// How the bass drive mixes its level and its attacks (tuned on a sustained-808 section,
+// 2026-12-18: the wax pulsed about 31 times in 23 s instead of 3).
+const BASS_LEVEL_WEIGHT: f32 = 0.45;
+const BASS_ATTACK_WEIGHT: f32 = 0.8;
+
+/// How sharply the bass is rising: spectral flux over the bass bins (the mean rise in dB since
+/// the last frame, ignoring falls), on its own gain, 0..1.
+#[derive(Clone, Default)]
+struct BassAttack {
+    previous: Vec<f32>,
+    peak: f32,
+}
+
+impl BassAttack {
+    const PEAK_RELEASE_S: f32 = 2.0;
+    // Rises smaller than this never count as a full attack, so noise cannot pump the wax.
+    const FLOOR_DB: f32 = 0.3;
+
+    fn update(
+        &mut self,
+        bins: &[f32],
+        db: &[f32],
+        capture_floor: f32,
+        band: (f32, f32),
+        dt: f32,
+    ) -> f32 {
+        let start = bins.partition_point(|&f| f < band.0);
+        let end = bins.partition_point(|&f| f <= band.1).min(db.len());
+        let now = &db[start.min(end)..end];
+        let flux = if self.previous.len() == now.len() && !now.is_empty() {
+            let rise: f32 = now
+                .iter()
+                .zip(&self.previous)
+                .map(|(&level, &before)| {
+                    (level.max(capture_floor) - before.max(capture_floor)).max(0.0)
+                })
+                .sum();
+            rise / now.len() as f32
+        } else {
+            0.0
+        };
+        self.previous.clear();
+        self.previous.extend_from_slice(now);
+        let relax = 1.0 - (-dt.max(0.0) / Self::PEAK_RELEASE_S).exp();
+        self.peak = flux
+            .max(self.peak + (Self::FLOOR_DB - self.peak) * relax)
+            .max(Self::FLOOR_DB);
+        (flux / self.peak).clamp(0.0, 1.0)
+    }
+}
+
+/// A voice's own automatic gain: a slow running average and a peak that jumps up at once and
+/// relaxes back. A moment's level is placed between a little under the average (0) and the peak
+/// (1), so every hit above the average swings fully, in a quiet song or a loud one.
+#[derive(Clone, Copy, Default)]
+struct VoiceGain {
+    average: f32,
+    peak: f32,
+    ready: bool,
+}
+
+/// Where a voice's level falls on its own recent range.
+#[derive(Clone, Copy)]
+struct VoiceScale {
+    low: f32,
+    span: f32,
+}
+
+impl VoiceScale {
+    fn level(self, db: f32) -> f32 {
+        ((db - self.low) / self.span).clamp(0.0, 1.0)
+    }
+}
+
+impl VoiceGain {
+    const AVERAGE_S: f32 = 2.0;
+    const PEAK_RELEASE_S: f32 = 1.5;
+    // 0 sits this far under the average, so a steady sound still glows a little.
+    const KNEE_DB: f32 = 3.0;
+    // Never narrower, so near-silence or a flat drone cannot swing wildly.
+    const MIN_SPAN_DB: f32 = 6.0;
+
+    fn update(&mut self, db: f32, dt: f32) -> VoiceScale {
+        if !self.ready {
+            (self.average, self.peak, self.ready) = (db, db + Self::MIN_SPAN_DB, true);
+        }
+        let dt = dt.max(0.0);
+        self.average += (db - self.average) * (1.0 - (-dt / Self::AVERAGE_S).exp());
+        let resting = (self.average + Self::MIN_SPAN_DB).max(db);
+        self.peak = if db > self.peak {
+            db
+        } else {
+            self.peak + (resting - self.peak) * (1.0 - (-dt / Self::PEAK_RELEASE_S).exp())
+        };
+        let low = self.average - Self::KNEE_DB;
+        VoiceScale {
+            low,
+            span: (self.peak - low).max(Self::MIN_SPAN_DB),
+        }
+    }
+}
 
 // Mean power over the bins in `band` in dB, or None when they are all at the capture floor.
 fn band_db(bins: &[f32], db: &[f32], capture_floor: f32, band: (f32, f32)) -> Option<f32> {
@@ -1207,6 +1324,40 @@ mod tests {
                 .iter()
                 .all(|tick| (20.0..=20_000.0).contains(&tick.0))
         );
+    }
+
+    #[test]
+    fn voice_gain_swings_widely_and_the_same_at_any_loudness() {
+        let run = |offset: f32| {
+            let mut gain = VoiceGain::default();
+            (0..600)
+                .map(|frame| {
+                    // A steady sound with a 6 dB hit every 25 frames.
+                    let db = offset - 30.0 + if frame % 25 < 3 { 6.0 } else { 0.0 };
+                    gain.update(db, 0.0107).level(db)
+                })
+                .collect::<Vec<_>>()
+        };
+        let (loud, quiet) = (run(0.0), run(-30.0));
+        let settled = &loud[300..];
+        let high = settled.iter().copied().fold(0.0, f32::max);
+        let low = settled.iter().copied().fold(1.0, f32::min);
+        assert!(high > 0.8 && low < 0.2, "{low}..{high}");
+        // 30 dB quieter, the same song swings exactly the same.
+        assert!(loud.iter().zip(&quiet).all(|(a, b)| (a - b).abs() < 1e-3));
+    }
+
+    #[test]
+    fn bass_attacks_register_on_a_sustained_tone() {
+        let bins: Vec<f32> = (0..64).map(|k| k as f32 * 5.86).collect();
+        let mut attack = BassAttack::default();
+        let mut frame =
+            |db: f32| attack.update(&bins, &vec![db; 64], -120.0, (30.0, 120.0), 0.0107);
+        // A held tone barely registers; a 3 dB hit on top of it is a full attack.
+        let held: Vec<f32> = (0..50).map(|_| frame(-25.0)).collect();
+        assert!(held[10..].iter().all(|&a| a < 0.05), "{:?}", &held[10..14]);
+        assert!(frame(-22.0) > 0.9);
+        assert!(frame(-22.0) < 0.05);
     }
 
     #[test]

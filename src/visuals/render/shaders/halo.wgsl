@@ -15,8 +15,10 @@ struct Halo {
     voices: vec4<f32>,
     // string and mote colours, cold to hot
     contours: array<vec4<f32>, 4>,
-    // the strings' points: 16 per string, low mids first, each its bend in units of the reach
+    // the mids in fine detail (128 points, 250 Hz-4 kHz, on springs), 0..~1.6
     strings: array<vec4<f32>, 32>,
+    // the mouth: x = how open the jaw is (0..1), y = lip spread (-1 round .. 1 wide)
+    mouth: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> halo: Halo;
@@ -44,25 +46,25 @@ const BLOBS = array<array<f32, 6>, 7>(
 // Each blob's field (1 - d²/R²)² reaches R; the surface sits where the summed field is 0.5,
 // which an isolated blob crosses at 0.54 R. Two blobs neck and merge once closer than 1.41 R.
 const SURFACE: f32 = 0.5;
-const REACH: f32 = 1.85;
+const REACH: f32 = 1.85; // 1 / 0.54: an isolated blob shows the table's radius
 const WAX: f32 = 0.5;
 // How much a full bass level swells the wax: blobs grow into each other on the kick.
 const LAVA_GROWTH: f32 = 0.55;
 
-// The mids' strings: taut hairlines, each a little spectrum of its own slice of the mids (low
-// mids on the bottom string). Every point is a damped spring on the CPU, so it leaps and springs
-// back. Reach is how high a point at full level rises, as a share of the height.
-const STRING_COUNT: u32 = 8u;
-const STRING_POINTS: u32 = 16u;
-const STRING_REACH: f32 = 0.05;
-const STRING_ALPHA: f32 = 0.07;
-const STRING_ALPHA_BENT: f32 = 0.22;
-
-// The treble's motes: small soft dots rising at a steady pace in two depths; more of them fade
-// in, and they twinkle, as the treble rises.
-const MOTE_CELL: f32 = 5.5; // % of the shorter side per cell
-const MOTE_ALPHA: f32 = 0.95;
-const PI: f32 = 3.14159265; // 1 / 0.54: an isolated blob shows the table's radius
+// The mids' mouth: ridgelines (stacked profiles, each hiding the ones behind it) across which a
+// pair of lips rises. Rows run back (top) to front (bottom) with a little perspective.
+const MOUTH_ROWS: u32 = 44u;
+const MOUTH_TOP: f32 = 0.16;
+const MOUTH_BOTTOM: f32 = 0.94;
+const MOUTH_WIDTH: f32 = 0.66;
+const PERSPECTIVE: f32 = 1.35;
+// How far the lips rise, as a share of the height.
+const LIP_HEIGHT: f32 = 0.085;
+const RIDGE_ALPHA: f32 = 0.07;
+const LIP_ALPHA: f32 = 0.3;
+// The treble only lights surfaces: a few grain specks catch it, and the wax gets a sheen.
+const SPARKLE_SHARE: f32 = 0.015;
+const SPARKLE_ALPHA: f32 = 0.35;
 
 const TAU: f32 = 6.2831853;
 // How much the bass swells the lights' radius and brightness.
@@ -105,12 +107,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         color = lights(p, size, vmax, time, energy, brightness);
     }
-    color += strings(p, size);
-    color += motes(p, size, time);
+    color += mouth_lines(p, size);
 
-    // Fixed white specks, like the page's grain: pixel-locked so it never crawls.
-    let speck = clamp(hash(floor(input.position.xy)) * 1.8 - 0.75, 0.0, 1.0);
-    color = mix(color, vec3<f32>(1.0), speck * halo.motion.w);
+    // Fixed white specks, like the page's grain: pixel-locked so it never crawls. With treble, a
+    // few of them catch the light for a moment, like dust in a sunbeam.
+    let pixel = floor(input.position.xy);
+    let speck = clamp(hash(pixel) * 1.8 - 0.75, 0.0, 1.0);
+    let treble = clamp(halo.voices.y, 0.0, 1.0);
+    let glint = step(1.0 - SPARKLE_SHARE * treble, hash(pixel * 0.731 + floor(time * 9.0)));
+    color = mix(color, vec3<f32>(1.0), speck * halo.motion.w + glint * SPARKLE_ALPHA * treble);
     return vec4<f32>(color, 1.0);
 }
 
@@ -120,63 +125,80 @@ fn contour_color(t: f32) -> vec3<f32> {
     return mix(halo.contours[i].rgb, halo.contours[i + 1u].rgb, c - f32(i));
 }
 
-fn string_point(string: u32, point: u32) -> f32 {
-    let k = string * STRING_POINTS + point;
-    return halo.strings[k / 4u][k % 4u];
-}
-
-// A string's height at `u` (0..1 across), smoothly between its points, pinned at both ends.
-fn string_bend(string: u32, u: f32) -> f32 {
-    let at = clamp(u, 0.0, 1.0) * f32(STRING_POINTS - 1u);
-    let i = min(u32(at), STRING_POINTS - 2u);
+fn detail_at(x: f32) -> f32 {
+    let at = clamp(x, 0.0, 1.0) * 127.0;
+    let i = min(u32(at), 126u);
     let f = at - f32(i);
-    let bend = mix(string_point(string, i), string_point(string, i + 1u), f * f * (3.0 - 2.0 * f));
-    let pin = smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.95, 1.0, u));
-    return bend * pin;
+    let a = halo.strings[i / 4u][i % 4u];
+    let b = halo.strings[(i + 1u) / 4u][(i + 1u) % 4u];
+    return mix(a, b, f * f * (3.0 - 2.0 * f));
 }
 
-// Hairline strings across the window, added over the lights and under the grain.
-fn strings(p: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
-    var color = vec3<f32>(0.0);
-    let u = p.x / size.x;
-    for (var i = 0u; i < STRING_COUNT; i++) {
-        let rest = size.y * (f32(i) + 1.0) / f32(STRING_COUNT + 1u);
-        // The top string plays the highest slice, the bottom one the lowest.
-        let bend = string_bend(STRING_COUNT - 1u - i, u);
-        let y = rest - bend * STRING_REACH * size.y;
-        let offset = p.y - y;
-        let distance_px = abs(offset) / max(fwidth(offset), 1e-3);
-        let line = 1.0 - clamp(distance_px - 0.4, 0.0, 1.0);
-        let alpha = STRING_ALPHA + STRING_ALPHA_BENT * clamp(abs(bend), 0.0, 1.0);
-        color += contour_color(f32(i) / f32(STRING_COUNT - 1u)) * line * alpha;
+fn row_y(row: f32, size: vec2<f32>) -> f32 {
+    let depth = row / f32(MOUTH_ROWS - 1u);
+    return size.y * (MOUTH_TOP + (MOUTH_BOTTOM - MOUTH_TOP) * pow(depth, PERSPECTIVE));
+}
+
+fn row_at(y: f32, size: vec2<f32>) -> f32 {
+    let depth = clamp((y / size.y - MOUTH_TOP) / (MOUTH_BOTTOM - MOUTH_TOP), 0.0, 1.0);
+    return pow(depth, 1.0 / PERSPECTIVE) * f32(MOUTH_ROWS - 1u);
+}
+
+// The lips' height at `u` across (-1..1) and `r` in depth (-1 back .. 1 front), about 0..1.2:
+// an upper lip with a cupid's bow and a fuller lower lip, meeting at the corners. The jaw opens
+// the gap between them; spreading widens and thins the mouth, rounding narrows it.
+fn lip_height(u: f32, r: f32) -> f32 {
+    let open = clamp(halo.mouth.x, 0.0, 1.2);
+    let spread = clamp(halo.mouth.y, -1.0, 1.0);
+    let half_width = 0.44 * (1.0 + 0.3 * spread) * (1.0 - 0.12 * open);
+    let t = u / half_width;
+    if (abs(t) >= 1.0) {
+        return 0.0;
     }
-    return color;
+    let taper = sqrt(1.0 - t * t);
+    let center = 0.12;
+    let gap = (0.03 + 0.22 * open) * taper * (1.0 - 0.35 * max(spread, 0.0));
+    let bow = 0.045 * exp(-(t / 0.16) * (t / 0.16))
+        - 0.03 * exp(-((abs(t) - 0.27) / 0.12) * ((abs(t) - 0.27) / 0.12));
+    let upper = center - gap - 0.085 * taper + bow;
+    let lower = center + gap + 0.1 * taper;
+    let upper_k = (r - upper) / (0.045 + 0.04 * taper);
+    let lower_k = (r - lower) / (0.05 + 0.05 * taper);
+    let lips = exp(-upper_k * upper_k) + 1.15 * exp(-lower_k * lower_k);
+    let inside = (1.0 - smoothstep(gap * 0.6, gap, abs(r - center))) * open;
+    return lips * pow(taper, 0.6) - 0.6 * inside * taper;
 }
 
-// Rising motes: one per grid cell at a hashed spot, the grid scrolling upward.
-fn motes(p: vec2<f32>, size: vec2<f32>, time: f32) -> vec3<f32> {
-    let treble = clamp(halo.voices.y, 0.0, 1.0);
+// Hairline ridgelines, nearest first: a row shows only above every nearer row's curve.
+fn mouth_lines(p: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
+    let lip_px = LIP_HEIGHT * size.y;
+    // Only rows whose curve can reach this pixel matter; farther-front rows stay below it.
+    let first = u32(floor(row_at(p.y - 2.0, size)));
+    let last = min(u32(ceil(row_at(p.y + lip_px * 1.7, size))), MOUTH_ROWS - 1u);
+    var horizon = 1e9;
     var color = vec3<f32>(0.0);
-    for (var layer = 0u; layer < 2u; layer++) {
-        let depth = f32(layer);
-        let cell = min(size.x, size.y) * MOTE_CELL / 100.0 * (1.0 + 0.7 * depth);
-        let q = vec2<f32>(p.x + depth * 0.37 * cell, p.y + time * cell * (0.22 + 0.1 * depth));
-        let id = floor(q / cell) + vec2<f32>(depth * 41.0, 0.0);
-        let seed = hash(id);
-        let seed2 = hash(id * 1.73 + vec2<f32>(3.1, 7.7));
-        var spot = vec2<f32>(0.2 + 0.6 * seed2, 0.2 + 0.6 * seed);
-        spot.x += 0.12 * sin(time * 0.6 + seed * TAU);
-        let distance_px = length((fract(q / cell) - spot) * cell);
-        let radius = 1.0 + 1.4 * seed2 + 0.8 * depth;
-        let dot = 1.0 - smoothstep(radius - 0.6, radius + 0.8, distance_px);
-        let bloom = exp(-distance_px * distance_px / (radius * radius * 12.0)) * 0.5;
-        // Each mote fades in at its own treble level, so more appear as the treble rises.
-        let present = smoothstep(seed - 0.12, seed + 0.12, treble * 1.15);
-        let twinkle = 0.65 + 0.35 * sin(time * (2.0 + 3.0 * seed2) + seed * TAU);
-        // Each mote takes one of the house colours: the five lights or lavender.
-        let pick = u32(seed2 * 6.0);
-        let tint = select(halo.lights[min(pick, 4u)].rgb, halo.contours[1].rgb, pick >= 5u);
-        color += tint * (dot + bloom) * present * twinkle * MOTE_ALPHA / (1.0 + depth);
+    for (var n = 0u; n <= last - first; n++) {
+        let row = last - n;
+        let depth = f32(row) / f32(MOUTH_ROWS - 1u);
+        let half_px = size.x * MOUTH_WIDTH * 0.5 * (0.72 + 0.28 * depth);
+        let u = (p.x - size.x * 0.5) / half_px;
+        let edge = 1.0 - smoothstep(0.85, 1.0, abs(u));
+        if (edge <= 0.0) {
+            continue;
+        }
+        let lips = lip_height(u, depth * 2.0 - 1.0);
+        // The voice's fine detail trembles along every row, most on the lips.
+        let ripple = detail_at(u * 0.5 + 0.5) * 0.12 * (0.35 + 0.65 * clamp(lips, 0.0, 1.0));
+        let height = lips + ripple;
+        let curve = row_y(f32(row), size) - height * lip_px * (0.75 + 0.25 * depth);
+        if (p.y < horizon - 0.5) {
+            let line = 1.0 - clamp(abs(p.y - curve) - 0.5, 0.0, 1.0);
+            let lip = clamp(height, 0.0, 1.0);
+            let warm = mix(halo.lights[1].rgb, halo.lights[0].rgb, 0.35);
+            let tint = mix(halo.contours[0].rgb, warm, lip);
+            color += tint * line * (RIDGE_ALPHA + LIP_ALPHA * lip) * edge;
+        }
+        horizon = min(horizon, curve);
     }
     return color;
 }
@@ -232,5 +254,7 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     let opacity = alpha * brightness * WAX;
     color = mix(color, tint, glow * glow * 0.35 * opacity);
     color = mix(color, tint, body * opacity);
-    return color + tint * rim * 0.12 * opacity;
+    // The treble puts a sheen on the wax's rim, as light on a glossy surface.
+    let sheen = 0.12 + 0.6 * clamp(halo.voices.y, 0.0, 1.0);
+    return color + tint * rim * sheen * opacity;
 }

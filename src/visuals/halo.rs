@@ -3,8 +3,9 @@
 //! fixed grain. Each part of the music moves its own layer, always the same way: the layer
 //! drifts on its own clock and the music only changes how big, bright or bent it is.
 //! - bass: the lights (or the lava lamp's wax) swell;
-//! - mids: taut strings, each a little spectrum of its slice of the mids, leap and spring back;
-//! - treble: rising motes fade in and twinkle.
+//! - mids: a mouth drawn in ridgelines that speaks: the voice's first formant opens the jaw, the
+//!   second against the first spreads or rounds the lips, and the fine mid detail ripples it;
+//! - treble: the surfaces catch light, as sparkle in the grain and a sheen on the wax.
 
 use crate::util::color::color_to_rgba;
 use crate::visuals::registry::VisualContent;
@@ -29,7 +30,7 @@ const BRIGHTNESS: f32 = 0.42;
 const GRAIN: f32 = 0.05;
 // Each band's envelope rises quickly and falls back slowly, so the room breathes with the music.
 const ATTACK_S: f32 = 0.04;
-const RELEASE_S: [f32; 3] = [0.45, 0.3, 0.4];
+const RELEASE_S: [f32; 3] = [0.3, 0.3, 0.4];
 /// The strings' and motes' colours, cold to hot: ink-muted, lavender, mauve, spark teal.
 const CONTOURS: [Color; 4] = [
     Color::from_rgb8(108, 112, 134),
@@ -40,24 +41,39 @@ const CONTOURS: [Color; 4] = [
 
 use crate::visuals::spectrum::state::MID_DETAIL;
 
-/// The strings the mids play; each shows `POINTS` of its own slice of the mids.
-pub const STRINGS: usize = 8;
-const POINTS: usize = MID_DETAIL / STRINGS;
-// Each string's own pitch (Hz), so neighbours never move in lockstep: quick, like a pulse.
-const STRING_HZ: [f32; STRINGS] = [3.1, 4.3, 3.6, 4.9, 3.4, 4.6, 3.9, 4.1];
+/// The mid detail rides on springs in groups of `POINTS`, each group at its own pitch, so the
+/// ripple on the mouth never moves in lockstep.
+const GROUPS: usize = 8;
+const POINTS: usize = MID_DETAIL / GROUPS;
+const STRING_HZ: [f32; GROUPS] = [3.1, 4.3, 3.6, 4.9, 3.4, 4.6, 3.9, 4.1];
 // Below 1, so a point overshoots and settles back within about half a second.
 const STRING_DAMPING: f32 = 0.3;
 // A point whose level rises is also plucked, so onsets leap.
 const PLUCK: f32 = 9.0;
+// The mouth: formant bands within the mid detail (Hz), and how its jaw and lips move.
+const FIRST_FORMANT: (f32, f32) = (300.0, 1_000.0);
+const SECOND_FORMANT: (f32, f32) = (1_000.0, 3_000.0);
+const MOUTH_HZ: f32 = 5.5;
+const MOUTH_DAMPING: f32 = 0.45;
 
 /// One string as a damped spring: bend (fraction of its reach) and how fast it is moving.
 #[derive(Clone, Copy, Default)]
 struct Spring {
     bend: f32,
     speed: f32,
+    // Jaw and lips move heavier than the ripple.
+    mouth: bool,
 }
 
 impl Spring {
+    fn damping(&self) -> f32 {
+        if self.mouth {
+            MOUTH_DAMPING
+        } else {
+            STRING_DAMPING
+        }
+    }
+
     // Semi-implicit Euler in small steps: stable at any frame rate.
     fn step(&mut self, target: f32, hz: f32, dt: f32) {
         const STEP: f32 = 1.0 / 240.0;
@@ -66,7 +82,7 @@ impl Spring {
         while left > 0.0 {
             let h = left.min(STEP);
             let pull =
-                omega * omega * (target - self.bend) - 2.0 * STRING_DAMPING * omega * self.speed;
+                omega * omega * (target - self.bend) - 2.0 * self.damping() * omega * self.speed;
             self.speed += pull * h;
             self.bend += self.speed * h;
             left -= h;
@@ -81,6 +97,8 @@ pub struct HaloState {
     energy: [f32; 3],
     strings: [Spring; MID_DETAIL],
     targets: [f32; MID_DETAIL],
+    // How open the jaw is (0..1) and how spread the lips are (-1 round .. 1 wide).
+    mouth: [Spring; 2],
 }
 
 impl Default for HaloState {
@@ -91,15 +109,31 @@ impl Default for HaloState {
             energy: [0.0; 3],
             strings: [Spring::default(); MID_DETAIL],
             targets: [0.0; MID_DETAIL],
+            mouth: [Spring {
+                mouth: true,
+                ..Spring::default()
+            }; 2],
         }
     }
 }
 
 /// What one frame of the backdrop needs from the music.
+#[derive(Debug, Clone, Copy)]
 struct Frame {
     time: f32,
     energy: [f32; 3],
     strings: [f32; MID_DETAIL],
+    mouth: [f32; 2],
+}
+
+/// The mean of the mid detail over `band` (Hz); the detail spans 250 Hz-4 kHz, log-spaced.
+fn formant(detail: &[f32; MID_DETAIL], band: (f32, f32)) -> f32 {
+    let index = |f: f32| {
+        ((f / 250.0).ln() / 16f32.ln() * MID_DETAIL as f32).clamp(0.0, MID_DETAIL as f32) as usize
+    };
+    let (start, end) = (index(band.0), index(band.1));
+    let points = &detail[start..end.max(start + 1).min(MID_DETAIL)];
+    points.iter().sum::<f32>() / points.len().max(1) as f32
 }
 
 impl HaloState {
@@ -120,10 +154,22 @@ impl HaloState {
             point.step(level, STRING_HZ[k / POINTS], dt);
             point.bend = point.bend.clamp(-1.0, 1.6);
         }
+        // Open vowels carry their energy low (first formant), spread ones high (second).
+        let (first, second) = (
+            formant(&detail, FIRST_FORMANT),
+            formant(&detail, SECOND_FORMANT),
+        );
+        let open = (first * 1.3).min(1.0);
+        let shape = (second - first) / (first + second + 0.1) * 1.6;
+        let spread = shape.clamp(-1.0, 1.0) * open.max(0.2);
+        for (spring, target) in self.mouth.iter_mut().zip([open, spread]) {
+            spring.step(target, MOUTH_HZ, dt);
+        }
         Frame {
             time: now.duration_since(self.start).as_secs_f32(),
             energy: self.energy,
             strings: self.strings.map(|string| string.bend),
+            mouth: self.mouth.map(|spring| spring.bend),
         }
     }
 }
@@ -168,20 +214,17 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
             _ => ([0.0; 3], [0.0; MID_DETAIL]),
         };
         let now = Instant::now();
-        let Frame { time, energy, strings } = this.state.borrow_mut().advance(now, voices, detail);
+        let frame = this.state.borrow_mut().advance(now, voices, detail);
         let bounds = layout.bounds();
         let lava = this.lava;
-        renderer.draw_primitive(bounds, HaloParams { bounds, time, energy, strings, lava });
+        renderer.draw_primitive(bounds, HaloParams { bounds, frame, lava });
     });
 }
 
 #[derive(Debug, Clone)]
 pub struct HaloParams {
     bounds: Rectangle,
-    time: f32,
-    // Bass, mid and treble envelopes.
-    energy: [f32; 3],
-    strings: [f32; MID_DETAIL],
+    frame: Frame,
     lava: bool,
 }
 
@@ -195,6 +238,7 @@ struct Uniforms {
     voices: [f32; 4],
     contours: [[f32; 4]; 4],
     strings: [[f32; 4]; MID_DETAIL / 4],
+    mouth: [f32; 4],
 }
 
 impl HaloParams {
@@ -205,16 +249,19 @@ impl HaloParams {
                 let [r, g, b, _] = color_to_rgba(color);
                 [r, g, b, alpha]
             }),
-            motion: [self.time, self.energy[0], BRIGHTNESS, GRAIN],
+            motion: [self.frame.time, self.frame.energy[0], BRIGHTNESS, GRAIN],
             size: [
                 self.bounds.width * scale,
                 self.bounds.height * scale,
                 if self.lava { 1.0 } else { 0.0 },
                 0.0,
             ],
-            voices: [self.energy[1], self.energy[2], 0.0, 0.0],
+            voices: [self.frame.energy[1], self.frame.energy[2], 0.0, 0.0],
             contours: CONTOURS.map(color_to_rgba),
-            strings: std::array::from_fn(|i| std::array::from_fn(|j| self.strings[i * 4 + j])),
+            strings: std::array::from_fn(|i| {
+                std::array::from_fn(|j| self.frame.strings[i * 4 + j])
+            }),
+            mouth: [self.frame.mouth[0], self.frame.mouth[1], 0.0, 0.0],
         }
     }
 }
@@ -314,8 +361,8 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_shader_layout() {
-        // ground + 5 lights + motion + size + voices + 4 colours + 32 string blocks, each a vec4.
-        assert_eq!(size_of::<Uniforms>(), (13 + MID_DETAIL / 4) * 16);
+        // ground + 5 lights + motion + size + voices + 4 colours + 32 detail blocks + mouth.
+        assert_eq!(size_of::<Uniforms>(), (14 + MID_DETAIL / 4) * 16);
     }
 
     #[test]
@@ -340,6 +387,38 @@ mod tests {
             .advance(t0 + Duration::from_secs(30), [1.0; 3], [0.0; MID_DETAIL])
             .energy;
         assert!(after_pause < 1.0);
+    }
+
+    #[test]
+    fn the_mouth_opens_for_ah_spreads_for_ee_and_closes_in_silence() {
+        // Mid detail with energy only around `band` (Hz).
+        let vowel = |band: (f32, f32)| {
+            std::array::from_fn::<f32, MID_DETAIL, _>(|k| {
+                let f = 250.0 * 16f32.powf((k as f32 + 0.5) / MID_DETAIL as f32);
+                if (band.0..band.1).contains(&f) {
+                    0.9
+                } else {
+                    0.0
+                }
+            })
+        };
+        let settle = |detail: [f32; MID_DETAIL]| {
+            let mut state = HaloState::default();
+            let mut now = Instant::now();
+            (0..90)
+                .map(|_| {
+                    now += Duration::from_millis(16);
+                    state.advance(now, [0.0; 3], detail).mouth
+                })
+                .last()
+                .unwrap()
+        };
+        let [ah_open, ah_spread] = settle(vowel((400.0, 1_000.0)));
+        let [ee_open, ee_spread] = settle(vowel((300.0, 3_000.0)));
+        let [quiet_open, _] = settle([0.0; MID_DETAIL]);
+        assert!(ah_open > 0.8 && ah_spread < 0.0, "ah {ah_open} {ah_spread}");
+        assert!(ee_spread > ah_spread, "ee {ee_open} {ee_spread}");
+        assert!(quiet_open.abs() < 0.02, "{quiet_open}");
     }
 
     #[test]
