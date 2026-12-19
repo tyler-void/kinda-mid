@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Maika Namuo
 
+use super::afterglow;
 use super::processor::{
     SpectrumSnapshot, SpectrumTraceSnapshot, a_weight, tilt_octaves, tilt_span, trace_slots,
 };
@@ -31,6 +32,7 @@ use iced::{Color, Point, Rectangle, Size};
 use iced_wgpu::primitive::Renderer as _;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 const MAX_DB: f32 = 0.0;
 // The automatic range's top may rise past 0 dB: a band's level is its summed power, which loud,
@@ -125,6 +127,8 @@ crate::macros::default_struct! {
         grid_ticks: Vec<GridTick> = Vec::new(),
         grid_labels: Vec<GridLabelLayout> = Vec::new(),
         grid_layout_key: Option<GridLayoutKey> = None,
+        // When the line last left the floor with the afterglow on: its glow is still fading.
+        afterglow_lit: Option<Instant> = None,
     }
 }
 
@@ -211,6 +215,11 @@ impl SpectrumState {
             self.line_color = color;
             self.geometry.invalidate();
         }
+    }
+
+    // The afterglow follows the line, so the bar display has none.
+    fn afterglow_shown(&self) -> bool {
+        self.settings.afterglow && self.settings.display_mode != SpectrumDisplayMode::Bar
     }
 
     fn turn(&self) -> QuarterTurn {
@@ -409,6 +418,10 @@ impl SpectrumState {
         self.effective_range = Some((min_f, max_f));
         self.fade_peak(peak, snap.elapsed);
         self.stereo = snap.stereo;
+        // The afterglow draws the primary line; any of it above the floor lights the sky.
+        if self.afterglow_shown() && self.points[0].iter().any(|point| point[1] > 0.0) {
+            self.afterglow_lit = Some(Instant::now());
+        }
         self.geometry.invalidate();
     }
 
@@ -637,7 +650,11 @@ impl SpectrumState {
             .points
             .iter()
             .all(|points| points.iter().all(|point| point[1] == 0.0));
-        self.ignores_audio() || (self.effective_range.is_some() && self.peak.is_none() && quiet)
+        // The afterglow keeps fading after the line falls silent, so it holds the frames on.
+        let glowing =
+            self.afterglow_shown() && afterglow::glowing(self.afterglow_lit, Instant::now());
+        self.ignores_audio()
+            || (self.effective_range.is_some() && self.peak.is_none() && quiet && !glowing)
     }
 
     fn visual_params(&self, bounds: Rectangle, theme: &iced::Theme) -> Option<SpectrumParams> {
@@ -679,6 +696,7 @@ impl SpectrumState {
                 .keyline
                 .then(|| keyline_width(render::KEYLINE_WIDTH, self.window_height)),
             plot_fraction: self.plot_fraction,
+            afterglow: self.afterglow_shown(),
         })
     }
 }

@@ -107,6 +107,7 @@ pub mod spectrogram {
 }
 
 pub mod spectrum {
+    pub mod afterglow;
     pub mod processor;
     pub mod render;
     pub mod state;
@@ -193,6 +194,7 @@ pub mod palettes;
 pub mod registry;
 pub mod render {
     pub mod common;
+    pub mod offscreen;
     pub mod readout;
 }
 

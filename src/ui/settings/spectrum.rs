@@ -105,6 +105,7 @@ settings_messages!(pane, settings, value {
     AutoRange(bool) => set(&mut settings.auto_range, value);
     AutoRangeSpan(f32) => settings.auto_range_span_db.set(value);
     LineWidth(f32) => settings.line_width.set(value);
+    Afterglow(bool) => set(&mut settings.afterglow, value);
 });
 
 settings_view! {
@@ -143,6 +144,7 @@ settings_view! {
         pick("Frequency scale", FrequencyScale::ALL, settings.frequency_scale, Scale);
         pick("Display", SpectrumDisplayMode::ALL, settings.display_mode, Display);
         slider!("Line width", settings.line_width.get(), LINE_WIDTH_RANGE, LineWidth, "{:.1} px");
+        (!bars).then(|| toggle("Afterglow", settings.afterglow, Afterglow));
         pick("Averaging", AvgMode::ALL, avg_mode, Averaging);
         averaging;
         smooth.then(|| slider!(

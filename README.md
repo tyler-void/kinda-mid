@@ -115,6 +115,8 @@ The look in the demo:
 - `smooth_rise` / `smooth_fall`: how fast a band rises and falls, in seconds
   (0 follows every frame, as Easy Effects does); 0.22 falls about 20 dB/s.
 - `band_smoothing`: spreads each band over one critical band of hearing.
+- `afterglow` (spectrum, off by default): the line's last few seconds rise
+  into the sky above it as soft light; line and smooth displays only.
 - `tilt_db`: dB per octave around 1 kHz; 4.5 makes typical music look level.
 - `visuals.width_basis` values are pixel-scale weights, each floored at its
   meter's minimum width: use values like 1150 and 570, not 3 and 1.
