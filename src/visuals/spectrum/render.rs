@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Maika Namuo
 
-use iced::{Point, Rectangle};
+use iced::{Color, Point, Rectangle};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::util::color::{lerp_rgba, ramp_segment, rgba_scale_alpha};
+use crate::util::color::{color_to_rgba, lerp_rgba, ramp_segment, rgba_scale_alpha};
 use crate::util::lerp;
 use crate::visuals::options::SpectrumDisplayMode;
 use crate::visuals::palettes::spectrum::DEFAULT_POSITIONS;
 use crate::visuals::render::common::{
-    ClipTransform, GeometryFingerprint, GeometryScratch, QuarterTurn, SdfInstance,
-    baseline_segment_instance, decimate_line, extend_aa_line_list, gradient_quad_instance,
-    line_point_budget, pack_f32_pair, quad_instance, sdf_primitive, turn_instances,
+    ClipTransform, GeometryFingerprint, GeometryScratch, QuarterTurn, RadialDotTemplate,
+    SdfInstance, baseline_segment_instance, decimate_line, extend_aa_line_list,
+    gradient_quad_instance, line_instance, line_point_budget, pack_f32_pair, quad_instance,
+    sdf_primitive, turn_instances,
 };
 
 pub(super) const RAMP_SIZE: usize = DEFAULT_POSITIONS.len();
@@ -21,6 +23,26 @@ const SECONDARY_LINE_THICKNESS: f32 = 0.75;
 const FLOOR_DROP: f32 = LINE_THICKNESS * 0.5 + 1.0;
 // Curve segments drawn between two neighbouring knots of a smooth trace.
 const SMOOTH_SUBDIVISIONS: usize = 6;
+
+// MelodyThread (docs/design/desk-deltas.md). Lengths are in the 1720x1440 reference window's
+// pixels, scaled by the spectrum's bounds height (in the stacked layout it spans the window).
+const REFERENCE_HEIGHT: f32 = 1440.0;
+// `contour-lavender`, already the voice's colour in 0.1 (the backdrop's lips).
+const THREAD_COLOR: Color = Color::from_rgb8(180, 190, 254);
+const THREAD_ALPHA: f32 = 0.85;
+const BEAD_ALPHA: f32 = 0.95;
+// How far a point falls each second, and how long the thread lives, thinning and fading.
+const THREAD_FALL: f32 = 74.0;
+const THREAD_LIFE_S: f32 = 3.4;
+// The thread's width from the quietest to the loudest voice.
+const THREAD_WIDTH: (f32, f32) = (0.9, 4.3);
+// The bead's radius past half the thread's fresh width.
+const BEAD_MARGIN: f32 = 1.0;
+// A voice gone for less than this is still the same phrase: the thread carries on unbroken.
+const THREAD_BRIDGE_S: f32 = 0.1;
+// Curve segments between two neighbouring points of the thread, once they lie apart.
+const THREAD_SUBDIVISIONS: usize = 3;
+const THREAD_SUBDIVIDE_PX: f32 = 2.0;
 
 #[derive(Debug, Clone)]
 pub struct SpectrumParams {
@@ -40,6 +62,94 @@ pub struct SpectrumParams {
     pub line_width: f32,
     // The plot's share of the height; the curve may sink below it into the rest.
     pub plot_fraction: f32,
+    // MelodyThread, when it is on.
+    pub melody: Option<MelodyParams>,
+}
+
+/// One point the melody left on the spectrum line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThreadPoint {
+    // Where it left the line: across the plot, and the line's level there (normalized).
+    pub at: [f32; 2],
+    // Seconds since then; it has fallen `THREAD_FALL` reference pixels each second.
+    pub age: f32,
+    // The voice's loudness then, 0..=1, which sets the width.
+    pub loudness: f32,
+    // Points of one run are threaded together; the next run starts after the voice stopped.
+    pub run: u32,
+}
+
+/// The last `THREAD_LIFE_S` seconds of the melody's points, oldest first.
+#[derive(Debug, Clone, Default)]
+pub struct MelodyThread {
+    points: VecDeque<ThreadPoint>,
+    run: u32,
+    // Seconds since the voice was last heard; None until it is.
+    silent_for: Option<f32>,
+    // Where the voice was last heard (normalized x) and how loud.
+    last: Option<(f32, f32)>,
+}
+
+impl MelodyThread {
+    /// Ages every point by `elapsed` seconds, drops those past the thread's life, and leaves
+    /// `drop` (where the voice sits on the line now, and how loud it is), if it sings.
+    pub(super) fn advance(&mut self, elapsed: f32, drop: Option<([f32; 2], f32)>) {
+        let elapsed = elapsed.max(0.0);
+        for point in &mut self.points {
+            point.age += elapsed;
+        }
+        while self
+            .points
+            .front()
+            .is_some_and(|point| point.age >= THREAD_LIFE_S)
+        {
+            self.points.pop_front();
+        }
+        let silent_for = self.silent_for.map(|silent| silent + elapsed);
+        let Some((at, loudness)) = drop else {
+            self.silent_for = silent_for;
+            return;
+        };
+        if silent_for.is_none_or(|silent| silent > THREAD_BRIDGE_S) {
+            self.run = self.run.wrapping_add(1);
+        }
+        self.points.push_back(ThreadPoint {
+            at,
+            age: 0.0,
+            loudness,
+            run: self.run,
+        });
+        self.silent_for = Some(0.0);
+        self.last = Some((at[0], loudness));
+    }
+
+    /// Where the bead sits across the plot and how loud the voice is, while it sings.
+    pub(super) fn bead(&self) -> Option<(f32, f32)> {
+        self.last.filter(|_| {
+            self.silent_for
+                .is_some_and(|silent| silent <= THREAD_BRIDGE_S)
+        })
+    }
+
+    pub(super) fn points(&self) -> impl Iterator<Item = &ThreadPoint> {
+        self.points.iter()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// What the spectrum draws of the melody this frame.
+#[derive(Debug, Clone)]
+pub struct MelodyParams {
+    pub points: Arc<Vec<ThreadPoint>>,
+    // The bead on the line (normalized) and the voice's loudness.
+    pub bead: Option<([f32; 2], f32)>,
 }
 
 impl SpectrumParams {
@@ -127,6 +237,9 @@ impl SpectrumParams {
             }
             c0 = c1;
         }
+        if let Some(melody) = &self.melody {
+            self.build_thread(vertices, clip, bounds, &melody.points);
+        }
         extend_aa_line_list(
             vertices,
             points2,
@@ -135,6 +248,66 @@ impl SpectrumParams {
             clip,
         );
         extend_aa_line_list(vertices, points, self.line_width, self.line_color, clip);
+        if let Some((at, loudness)) = self.melody.as_ref().and_then(|melody| melody.bead) {
+            let scale = self.reference_scale();
+            let (x, y) = normalized_to_cartesian(bounds, at);
+            let radius = (0.5 * thread_width(loudness) + BEAD_MARGIN) * scale;
+            let color = color_to_rgba(THREAD_COLOR.scale_alpha(BEAD_ALPHA));
+            vertices.push(
+                RadialDotTemplate::new([x, y, 1.0], 0.0, radius, clip, false)
+                    .instance((0.0, 0.0), color),
+            );
+        }
+    }
+
+    // Reference-window pixels to logical pixels.
+    fn reference_scale(&self) -> f32 {
+        self.bounds.height / REFERENCE_HEIGHT
+    }
+
+    /// The thread through `points` as a Catmull-Rom curve, each run on its own, every piece its
+    /// own width and alpha (the SDF line has butt ends, so neighbours barely overlap).
+    fn build_thread(
+        &self,
+        out: &mut Vec<SdfInstance>,
+        clip: ClipTransform,
+        plot: Rectangle,
+        points: &[ThreadPoint],
+    ) {
+        let scale = self.reference_scale();
+        let color = color_to_rgba(THREAD_COLOR);
+        let knots: Vec<ThreadKnot> = points
+            .iter()
+            .map(|point| thread_knot(point, plot, scale))
+            .collect();
+        for run in knots.chunk_by(|a, b| a.run == b.run) {
+            for i in 0..run.len().saturating_sub(1) {
+                let (k1, k2) = (run[i], run[i + 1]);
+                let k0 = run[i.saturating_sub(1)];
+                let k3 = run[(i + 2).min(run.len() - 1)];
+                let (dx, dy) = (k2.at[0] - k1.at[0], k2.at[1] - k1.at[1]);
+                let steps = if dx * dx + dy * dy > THREAD_SUBDIVIDE_PX * THREAD_SUBDIVIDE_PX {
+                    THREAD_SUBDIVISIONS
+                } else {
+                    1
+                };
+                let along = |t: f32| {
+                    let [x, y] = catmull_rom(k0.at, k1.at, k2.at, k3.at, t);
+                    let color = rgba_scale_alpha(color, lerp(k1.alpha, k2.alpha, t));
+                    ((x, y), color)
+                };
+                let mut from = along(0.0);
+                for step in 1..=steps {
+                    let t = step as f32 / steps as f32;
+                    let to = along(t);
+                    let width = lerp(k1.width, k2.width, t - 0.5 / steps as f32);
+                    if width > 0.0 {
+                        out.push(line_instance(from.0, to.0, from.1, to.1, width, clip));
+                    }
+                    from = to;
+                }
+            }
+        }
     }
 
     fn build_bars(&self, verts: &mut Vec<SdfInstance>, clip: ClipTransform, bounds: Rectangle) {
@@ -185,6 +358,60 @@ impl SpectrumParams {
         let (lo, hi, blend) = ramp_segment(&self.stop_positions, &self.stop_spreads, amp);
         lerp_rgba(self.ramp[lo], self.ramp[hi], blend)
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ThreadKnot {
+    at: [f32; 2],
+    width: f32,
+    alpha: f32,
+    run: u32,
+}
+
+// A fresh thread's width in reference pixels at `loudness`.
+fn thread_width(loudness: f32) -> f32 {
+    lerp(THREAD_WIDTH.0, THREAD_WIDTH.1, loudness.clamp(0.0, 1.0))
+}
+
+// Where `point` is now in `plot` (it has fallen since it left the line), how wide and how opaque.
+fn thread_knot(point: &ThreadPoint, plot: Rectangle, scale: f32) -> ThreadKnot {
+    let (x, y) = normalized_to_cartesian(plot, point.at);
+    let left = (1.0 - point.age / THREAD_LIFE_S).clamp(0.0, 1.0);
+    ThreadKnot {
+        at: [x, y + point.age * THREAD_FALL * scale],
+        width: thread_width(point.loudness) * scale * left,
+        alpha: THREAD_ALPHA * left,
+        run: point.run,
+    }
+}
+
+/// The level the drawn line shows at `x` (normalized): `points`' polyline, or for a smooth trace
+/// the spline `build_lines` draws through them. None off the trace's ends.
+pub(super) fn line_level_at(points: &[[f32; 2]], x: f32, smooth: bool) -> Option<f32> {
+    let (first, last) = (points.first()?, points.last()?);
+    if !(first[0]..=last[0]).contains(&x) {
+        return None;
+    }
+    let next = points.partition_point(|p| p[0] < x);
+    if !smooth || points.len() < 3 || next == 0 {
+        return Some(interpolate(x, next, points.len(), |i| points[i]));
+    }
+    // The spline's pieces between the two knots around `x`, as `spline` builds them.
+    let i = next - 1;
+    let (p1, p2) = (points[i], points[i + 1]);
+    let (p0, p3) = (
+        points[i.saturating_sub(1)],
+        points[(i + 2).min(points.len() - 1)],
+    );
+    let floor = p1[1].min(p2[1]).min(0.0);
+    let piece: Vec<[f32; 2]> = (0..=SMOOTH_SUBDIVISIONS)
+        .map(|step| {
+            let [px, py] = catmull_rom(p0, p1, p2, p3, step as f32 / SMOOTH_SUBDIVISIONS as f32);
+            [px.clamp(first[0], last[0]), py.clamp(floor, 1.0)]
+        })
+        .collect();
+    let next = piece.partition_point(|p| p[0] < x);
+    Some(interpolate(x, next, piece.len(), |k| piece[k]))
 }
 
 pub(super) fn normalized_to_cartesian(b: Rectangle, [x, y]: [f32; 2]) -> (f32, f32) {
@@ -302,6 +529,150 @@ mod tests {
                 .iter()
                 .all(|&[x, y]| (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y))
         );
+    }
+
+    const FRAME_S: f32 = 1.0 / 47.0;
+
+    fn sung(thread: &mut MelodyThread, seconds: f32, x: f32) {
+        for _ in 0..(seconds / FRAME_S).round() as usize {
+            thread.advance(FRAME_S, Some(([x, 0.6], 0.5)));
+        }
+    }
+
+    fn silent(thread: &mut MelodyThread, seconds: f32) {
+        for _ in 0..(seconds / FRAME_S).round() as usize {
+            thread.advance(FRAME_S, None);
+        }
+    }
+
+    #[test]
+    fn thread_points_fall_74_reference_pixels_a_second_and_thin_out() {
+        let plot = Rectangle::new(Point::new(0.0, 0.0), iced::Size::new(1720.0, 864.0));
+        let point = |age| ThreadPoint {
+            at: [0.5, 0.6],
+            age,
+            loudness: 1.0,
+            run: 0,
+        };
+        for (height, scale) in [(1440.0, 1.0), (720.0, 0.5)] {
+            let fresh = thread_knot(&point(0.0), plot, height / REFERENCE_HEIGHT);
+            let fallen = thread_knot(&point(1.0), plot, height / REFERENCE_HEIGHT);
+            assert_eq!(
+                fresh.at,
+                [860.0, normalized_to_cartesian(plot, [0.5, 0.6]).1]
+            );
+            assert!((fallen.at[1] - fresh.at[1] - 74.0 * scale).abs() < 1e-3);
+            assert_eq!(fallen.at[0], fresh.at[0]);
+            assert!((fresh.width - 4.3 * scale).abs() < 1e-5);
+            assert!(fallen.width < fresh.width && fallen.alpha < fresh.alpha);
+        }
+        let quiet = thread_knot(
+            &ThreadPoint {
+                loudness: 0.0,
+                ..point(0.0)
+            },
+            plot,
+            1.0,
+        );
+        assert!((quiet.width - 0.9).abs() < 1e-5);
+    }
+
+    #[test]
+    fn thread_points_drop_out_after_3_4_seconds() {
+        let mut thread = MelodyThread::default();
+        thread.advance(0.0, Some(([0.3, 0.5], 1.0)));
+        silent(&mut thread, 3.3);
+        let ages: Vec<f32> = thread.points().map(|point| point.age).collect();
+        assert_eq!(ages.len(), 1);
+        assert!((ages[0] - 3.3).abs() < 0.03, "{ages:?}");
+        silent(&mut thread, 0.15);
+        assert!(thread.is_empty());
+
+        // A held note keeps 3.4 s of points, each where the line was when it left.
+        sung(&mut thread, 6.0, 0.4);
+        let oldest = thread.points().next().unwrap().age;
+        assert!(oldest < THREAD_LIFE_S && oldest > THREAD_LIFE_S - 2.0 * FRAME_S);
+        assert!(thread.points().all(|point| point.at == [0.4, 0.6]));
+    }
+
+    #[test]
+    fn thread_breaks_when_the_voice_stops_and_bridges_a_dropout() {
+        let mut thread = MelodyThread::default();
+        sung(&mut thread, 0.5, 0.3);
+        assert_eq!(thread.bead(), Some((0.3, 0.5)));
+        // One unvoiced frame is not the singing stopping.
+        silent(&mut thread, FRAME_S);
+        sung(&mut thread, 0.2, 0.35);
+        let runs = |thread: &MelodyThread| {
+            let mut runs: Vec<u32> = thread.points().map(|point| point.run).collect();
+            runs.dedup();
+            runs.len()
+        };
+        assert_eq!(runs(&thread), 1);
+
+        silent(&mut thread, 0.3);
+        assert_eq!(thread.bead(), None, "the bead leaves with the voice");
+        let before = thread.points().count();
+        sung(&mut thread, 0.2, 0.7);
+        assert_eq!(runs(&thread), 2);
+        assert_eq!(thread.points().count(), before + 9);
+
+        // Runs are threaded apart: two lone points draw nothing, one run of them a curve.
+        let params = |points: Vec<ThreadPoint>| SpectrumParams {
+            bounds: Rectangle::new(Point::new(0.0, 0.0), iced::Size::new(1720.0, 1440.0)),
+            normalized_points: Arc::new(Vec::new()),
+            secondary_points: Arc::new(Vec::new()),
+            geometry: crate::visuals::GeometryKey::new(),
+            line_color: [1.0; 4],
+            secondary_line_color: [1.0; 4],
+            ramp: [[1.0; 4]; RAMP_SIZE],
+            stop_positions: DEFAULT_POSITIONS,
+            stop_spreads: [1.0; RAMP_SIZE],
+            display_mode: SpectrumDisplayMode::Line,
+            turn: QuarterTurn::new(0),
+            bar_count: 64,
+            bar_gap: 0.1,
+            line_width: 1.0,
+            plot_fraction: 0.6,
+            melody: Some(MelodyParams {
+                points: Arc::new(points),
+                bead: None,
+            }),
+        };
+        let drawn = |points: Vec<ThreadPoint>| {
+            let params = params(points.clone());
+            let mut out = Vec::new();
+            let frame = params.bounds;
+            let clip = ClipTransform::from_bounds(frame);
+            params.build_thread(&mut out, clip, frame, &points);
+            out.len()
+        };
+        let point = |x, run| ThreadPoint {
+            at: [x, 0.5],
+            age: 0.5,
+            loudness: 0.5,
+            run,
+        };
+        assert_eq!(drawn(vec![point(0.2, 1), point(0.6, 2)]), 0);
+        assert_eq!(
+            drawn(vec![point(0.2, 1), point(0.6, 1)]),
+            THREAD_SUBDIVISIONS
+        );
+    }
+
+    #[test]
+    fn line_level_follows_the_drawn_line() {
+        let knots = [[0.0, 0.0], [0.2, 0.8], [0.5, 0.1], [0.7, 0.6], [1.0, 0.2]];
+        let level = line_level_at(&knots, 0.35, false).unwrap();
+        assert!((level - 0.45).abs() < 1e-6, "{level}");
+        assert_eq!(line_level_at(&knots, 1.2, false), None);
+        let curve = spline(&knots);
+        for x in [0.05, 0.33, 0.5, 0.61, 0.99] {
+            let next = curve.partition_point(|p| p[0] < x);
+            let drawn = interpolate(x, next, curve.len(), |i| curve[i]);
+            let level = line_level_at(&knots, x, true).unwrap();
+            assert!((level - drawn).abs() < 1e-5, "{x}: {level} vs {drawn}");
+        }
     }
 
     #[test]

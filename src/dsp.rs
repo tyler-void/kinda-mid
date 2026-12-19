@@ -545,6 +545,154 @@ impl<const STAGES: usize> ThreeBand<STAGES> {
     }
 }
 
+/// The melody's pitch in one frame, and how loud the voice band is against its recent peak.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MelodyPitch {
+    pub hz: f32,
+    // The voice band's level over its slowly decaying peak, 0..=1.
+    pub loudness: f32,
+}
+
+/// A rough melody pitch from a whole mix's magnitude spectrum, as the design prototype takes it:
+/// a harmonic sum over candidate fundamentals from MIDI 45 to 81 (110-880 Hz) in quarter-semitone
+/// steps. A candidate scores its first six harmonics below 4 kHz, weighted 1/h^0.6, less half the
+/// magnitude at 0.5 and 1.5 times itself (so neither its octave below nor its fifth above wins).
+/// It counts as a pitch only when the best score stands 2.2 times over the mean score and the voice
+/// band (300 Hz-3 kHz) is above 0.18 of its slowly decaying peak.
+///
+/// From a mix this picks whatever harmonic sound leads; an isolated vocal tracked with YIN or
+/// pYIN is the better source, and replaces this one behind `SpectrumState::melody_pitch`.
+#[derive(Debug, Clone, Default)]
+pub struct MixPitch {
+    voice_peak: f32,
+    scores: Vec<f32>,
+}
+
+impl MixPitch {
+    const LOWEST_MIDI: f32 = 45.0;
+    const STEPS_PER_SEMITONE: f32 = 4.0;
+    const CANDIDATES: usize = 36 * 4 + 1;
+    const HARMONICS: usize = 6;
+    const HARMONIC_CEILING_HZ: f32 = 4_000.0;
+    const HARMONIC_WEIGHT_EXPONENT: f32 = 0.6;
+    const NEIGHBOUR_PENALTY: f32 = 0.5;
+    const MIN_CONFIDENCE: f32 = 2.2;
+    const VOICE_BAND_HZ: (f32, f32) = (300.0, 3_000.0);
+    const MIN_LOUDNESS: f32 = 0.18;
+    // The prototype's peak decays by this much per animation frame, at 60 frames a second.
+    const PEAK_DECAY_PER_FRAME: f32 = 0.997;
+    const PROTOTYPE_FPS: f32 = 60.0;
+
+    /// The pitch in the spectrum `db` (dBFS per bin of the evenly spaced `bins`, in Hz; levels at
+    /// or below `floor_db` are silence) and `elapsed` seconds after the previous frame, or None
+    /// when nothing sings.
+    pub fn track(
+        &mut self,
+        bins: &[f32],
+        db: &[f32],
+        floor_db: f32,
+        elapsed: f32,
+    ) -> Option<MelodyPitch> {
+        let decay = Self::PEAK_DECAY_PER_FRAME.powf(Self::PROTOTYPE_FPS * elapsed.max(0.0));
+        let level = voice_level(bins, db, floor_db, Self::VOICE_BAND_HZ);
+        self.voice_peak = (self.voice_peak * decay).max(level);
+        let loudness = if self.voice_peak > 0.0 {
+            (level / self.voice_peak).min(1.0)
+        } else {
+            0.0
+        };
+        let (Some(&first), Some(&second)) = (bins.first(), bins.get(1)) else {
+            return None;
+        };
+        let bin_hz = second - first;
+        if loudness <= Self::MIN_LOUDNESS || bin_hz <= 0.0 || db.len() < bins.len() {
+            return None;
+        }
+        // The largest magnitude within half a step of `hz` (at least its nearest bin), so a
+        // fundamental between two candidates still finds its upper harmonics.
+        let half_step = 2f32.powf(0.5 / (12.0 * Self::STEPS_PER_SEMITONE));
+        let last = bins.len() - 1;
+        let magnitude = |hz: f32| {
+            let bin = |hz: f32| (((hz - first) / bin_hz).round().max(0.0) as usize).min(last);
+            db[bin(hz / half_step)..=bin(hz * half_step)]
+                .iter()
+                .map(|&m| amplitude(m, floor_db))
+                .fold(0.0, f32::max)
+        };
+        self.scores.clear();
+        self.scores.extend((0..Self::CANDIDATES).map(|step| {
+            let f0 = Self::candidate_hz(step as f32);
+            let harmonics: f32 = (1..=Self::HARMONICS)
+                .map(|h| (h as f32, h as f32 * f0))
+                .take_while(|&(_, hz)| hz < Self::HARMONIC_CEILING_HZ)
+                .map(|(h, hz)| magnitude(hz) / h.powf(Self::HARMONIC_WEIGHT_EXPONENT))
+                .sum();
+            harmonics - Self::NEIGHBOUR_PENALTY * (magnitude(0.5 * f0) + magnitude(1.5 * f0))
+        }));
+        let scores = &self.scores;
+        let (best, &score) = scores
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))?;
+        let mean = scores.iter().sum::<f32>() / scores.len() as f32;
+        if score <= 0.0 || (mean > 0.0 && score < Self::MIN_CONFIDENCE * mean) {
+            return None;
+        }
+        // Between the grid's steps: the vertex of a parabola through the best score and its
+        // neighbours, so vibrato glides instead of stepping a quarter semitone at a time.
+        let offset = match (best.checked_sub(1), scores.get(best + 1)) {
+            (Some(below), Some(&above)) => {
+                let below = scores[below];
+                let curve = below - 2.0 * score + above;
+                if curve < 0.0 {
+                    (0.5 * (below - above) / curve).clamp(-0.5, 0.5)
+                } else {
+                    0.0
+                }
+            }
+            _ => 0.0,
+        };
+        Some(MelodyPitch {
+            hz: Self::candidate_hz(best as f32 + offset),
+            loudness,
+        })
+    }
+
+    fn candidate_hz(step: f32) -> f32 {
+        let midi = Self::LOWEST_MIDI + step / Self::STEPS_PER_SEMITONE;
+        440.0 * 2f32.powf((midi - 69.0) / 12.0)
+    }
+
+    pub fn reset(&mut self) {
+        self.voice_peak = 0.0;
+    }
+}
+
+fn amplitude(db: f32, floor_db: f32) -> f32 {
+    if db > floor_db {
+        10f32.powf(db / 20.0)
+    } else {
+        0.0
+    }
+}
+
+// The RMS amplitude over the bins inside `band`.
+fn voice_level(bins: &[f32], db: &[f32], floor_db: f32, band: (f32, f32)) -> f32 {
+    let (power, count) = bins
+        .iter()
+        .zip(db)
+        .filter(|&(&hz, _)| (band.0..=band.1).contains(&hz))
+        .fold((0.0_f64, 0_u32), |(sum, n), (_, &m)| {
+            let a = f64::from(amplitude(m, floor_db));
+            (sum + a * a, n + 1)
+        });
+    if count == 0 {
+        0.0
+    } else {
+        (power / f64::from(count)).sqrt() as f32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,5 +826,69 @@ mod tests {
         used.process([1.0, -1.0]);
         used.clear();
         assert_eq!(used.process([0.25, 0.5]), fresh.process([0.25, 0.5]));
+    }
+
+    // Each frame's pitch for `samples` (mono at `RATE`), through the spectrum's own FFT.
+    fn pitches(samples: &[f32]) -> Vec<Option<MelodyPitch>> {
+        use crate::visuals::spectrum::processor::{SpectrumConfig, SpectrumProcessor};
+        let mut processor = SpectrumProcessor::new(SpectrumConfig {
+            sample_rate: RATE,
+            source: Channel::Left,
+            secondary_source: Channel::None,
+            ..SpectrumConfig::default()
+        });
+        let hop = SpectrumConfig::default().hop_size.get();
+        let mut pitch = MixPitch::default();
+        samples
+            .chunks(hop)
+            .filter_map(|chunk| {
+                let snap = processor.process_block(&AudioBlock::fallback(chunk, 1, RATE))?;
+                Some(pitch.track(
+                    &snap.frequency_bins,
+                    &snap.traces[0][1],
+                    snap.floor_db,
+                    snap.elapsed,
+                ))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn mix_pitch_finds_a_harmonic_tone_and_nothing_in_noise() {
+        let seconds = 1.5;
+        let count = RATE.frames(seconds);
+        for f0 in [220.0, 311.0, 587.0] {
+            // A sung-like tone: falling harmonics, the second louder than the fundamental.
+            let gains = [0.5, 0.7, 0.4, 0.3, 0.2, 0.15, 0.1, 0.05];
+            let mut tone = vec![0.0; count];
+            for (h, gain) in gains.iter().enumerate() {
+                let partial = crate::util::audio::sine_wave(
+                    f0 * (h + 1) as f32,
+                    RATE.hz(),
+                    count,
+                    0.1 * gain,
+                );
+                tone.iter_mut().zip(partial).for_each(|(sum, x)| *sum += x);
+            }
+            let found = pitches(&tone);
+            assert!(found.len() > 10, "{f0} Hz: {} frames", found.len());
+            for pitch in &found {
+                let hz = pitch.expect("a pitch in every frame").hz;
+                let cents = 1200.0 * (hz / f0).log2();
+                assert!(
+                    cents.abs() < 15.0,
+                    "{f0} Hz: found {hz} Hz ({cents:.1} cents)"
+                );
+            }
+        }
+
+        let noise: Vec<f32> = crate::util::audio::white_noise(count)
+            .into_iter()
+            .map(|x| 0.3 * x)
+            .collect();
+        let found = pitches(&noise);
+        assert!(found.len() > 10);
+        assert!(found.iter().all(Option::is_none), "{found:?}");
+        assert!(pitches(&vec![0.0; count]).iter().all(Option::is_none));
     }
 }

@@ -5,8 +5,10 @@ use super::processor::{
     SpectrumSnapshot, SpectrumTraceSnapshot, a_weight, tilt_octaves, tilt_span, trace_slots,
 };
 use super::render::{
-    RAMP_SIZE, SpectrumParams, cartesian_to_normalized, interpolate, normalized_to_cartesian,
+    MelodyParams, MelodyThread, RAMP_SIZE, SpectrumParams, cartesian_to_normalized, interpolate,
+    line_level_at, normalized_to_cartesian,
 };
+use crate::dsp::{MelodyPitch, MixPitch};
 use crate::persistence::settings::SpectrumSettings;
 use crate::util::audio::{Channel, FrequencyScale, WindowKind, fmt_freq, smoothing_weight};
 use crate::util::color::{color_to_rgba, with_alpha};
@@ -114,6 +116,11 @@ crate::macros::default_struct! {
         grid_ticks: Vec<GridTick> = Vec::new(),
         grid_labels: Vec<GridLabelLayout> = Vec::new(),
         grid_layout_key: Option<GridLayoutKey> = None,
+        // MelodyThread: the mix's pitch tracker, the ring of points the melody left on the line,
+        // and what the next frame draws of them (None while the option is off).
+        mix_pitch: MixPitch = MixPitch::default(),
+        thread: MelodyThread = MelodyThread::default(),
+        melody: Option<MelodyParams> = None,
     }
 }
 
@@ -193,6 +200,7 @@ impl SpectrumState {
         self.gains = [VoiceGain::default(); 3];
         self.attacks = BassAttack::default();
         self.peak = None;
+        self.clear_melody();
         self.geometry.invalidate();
     }
 
@@ -361,8 +369,59 @@ impl SpectrumState {
             .filter(|_| settings.peak_label != PeakLabelMode::Off)
             .and_then(|trace| self.build_peak(snap, &snap.traces[trace], min_f, max_f));
         self.effective_range = Some((min_f, max_f));
+        self.update_melody(snap, slots, (min_f, max_f));
         self.fade_peak(peak, snap.elapsed);
         self.geometry.invalidate();
+    }
+
+    /// The melody's pitch this frame: the one place MelodyThread takes it from. For now it is
+    /// the whole mix's, from the spectrum's own FFT (the raw levels of `trace`); a pitch from an
+    /// isolated vocal replaces this body later.
+    fn melody_pitch(&mut self, snap: &SpectrumSnapshot, trace: usize) -> Option<MelodyPitch> {
+        let db = trace_db(&snap.traces[trace], SpectrumWeightingMode::Raw);
+        self.mix_pitch
+            .track(&snap.frequency_bins, db, snap.floor_db, snap.elapsed)
+    }
+
+    /// Lets the melody drip off the line drawn for the first shown trace: a point where its
+    /// pitch meets the line, every frame it sings. The ring keeps the thread falling after.
+    fn update_melody(
+        &mut self,
+        snap: &SpectrumSnapshot,
+        slots: [Option<usize>; 2],
+        range: (f32, f32),
+    ) {
+        let settings = &self.settings;
+        let drawn = settings.melody_thread && settings.display_mode != SpectrumDisplayMode::Bar;
+        let line = (0..2).find(|&slot| self.points[slot].len() >= MIN_TRACE_POINTS);
+        let (true, Some(line), Some(trace)) = (drawn, line, line.and_then(|slot| slots[slot]))
+        else {
+            self.clear_melody();
+            return;
+        };
+        let pitch = self.melody_pitch(snap, trace);
+        let settings = &self.settings;
+        let smooth = settings.display_mode == SpectrumDisplayMode::Smooth;
+        let (x_of, points) = (view_x(settings, range), &self.points[line]);
+        let on_line = |x: f32| Some([x, line_level_at(points, x, smooth)?]);
+        let drop = pitch
+            .filter(|pitch| (range.0..=range.1).contains(&pitch.hz))
+            .and_then(|pitch| Some((on_line(x_of(pitch.hz))?, pitch.loudness)));
+        self.thread.advance(snap.elapsed, drop);
+        let bead = self
+            .thread
+            .bead()
+            .and_then(|(x, loudness)| Some((on_line(x)?, loudness)));
+        self.melody = Some(MelodyParams {
+            points: Arc::new(self.thread.points().copied().collect()),
+            bead,
+        });
+    }
+
+    fn clear_melody(&mut self) {
+        self.thread.clear();
+        self.mix_pitch.reset();
+        self.melody = None;
     }
 
     fn ensure_x_cache(&mut self, min_f: f32, max_f: f32, bins: &[f32]) {
@@ -590,7 +649,12 @@ impl SpectrumState {
             .points
             .iter()
             .all(|points| points.iter().all(|point| point[1] == 0.0));
-        self.ignores_audio() || (self.effective_range.is_some() && self.peak.is_none() && quiet)
+        // A thread still falling keeps the frames coming, though the music has gone quiet.
+        self.ignores_audio()
+            || (self.effective_range.is_some()
+                && self.peak.is_none()
+                && quiet
+                && self.thread.is_empty())
     }
 
     fn visual_params(&self, bounds: Rectangle, theme: &iced::Theme) -> Option<SpectrumParams> {
@@ -629,6 +693,7 @@ impl SpectrumState {
             bar_gap: settings.bar_gap.get(),
             line_width: settings.line_width.get().clamp(LINE_WIDTH.0, LINE_WIDTH.1),
             plot_fraction: self.plot_fraction,
+            melody: self.melody.clone(),
         })
     }
 }
@@ -1414,13 +1479,82 @@ fn draw_peak(
 mod tests {
     use super::*;
     use crate::domain::visuals::VisualKind;
-    use crate::dsp::{AudioFormat, SampleRate};
+    use crate::dsp::{AudioBlock, AudioFormat, SampleRate};
     use crate::persistence::settings::VisualConfig;
     use crate::util::Finite;
     use crate::util::audio::DISPLAY_MIN_HZ;
     use crate::util::audio::{NegativeDb, sine_wave};
     use crate::visuals::registry::{VisualContent, VisualManager};
     use std::rc::Rc;
+
+    #[test]
+    fn melody_thread_drips_off_the_line_only_when_on() {
+        use crate::visuals::spectrum::processor::{SpectrumConfig, SpectrumProcessor};
+        let rate = SampleRate::DEFAULT;
+        let count = rate.frames(1.0);
+        let mut tone = vec![0.0; count];
+        for (h, gain) in [0.5, 0.7, 0.4, 0.3, 0.2].into_iter().enumerate() {
+            let partial = sine_wave(220.0 * (h + 1) as f32, rate.hz(), count, 0.1 * gain);
+            tone.iter_mut().zip(partial).for_each(|(sum, x)| *sum += x);
+        }
+        let silence = vec![0.0; rate.frames(4.0)];
+        for mode in [SpectrumDisplayMode::Line, SpectrumDisplayMode::Smooth] {
+            for on in [false, true] {
+                let settings = SpectrumSettings {
+                    display_mode: mode,
+                    melody_thread: on,
+                    min_frequency: Finite::must(20.0),
+                    max_frequency: Finite::must(20_000.0),
+                    ..Default::default()
+                };
+                let mut config = SpectrumConfig {
+                    sample_rate: rate,
+                    ..Default::default()
+                };
+                settings.apply_to(&mut config);
+                let mut processor = SpectrumProcessor::new(config);
+                let mut state = SpectrumState {
+                    settings,
+                    ..Default::default()
+                };
+                let mut play = |state: &mut SpectrumState, samples: &[f32]| {
+                    for chunk in samples.chunks(1024) {
+                        let block = AudioBlock::fallback(chunk, 1, rate);
+                        if let Some(snap) = processor.process_block(&block) {
+                            state.apply_snapshot(snap);
+                        }
+                    }
+                };
+                play(&mut state, &tone);
+                let bounds = Rectangle::new(Point::ORIGIN, Size::new(1720.0, 1440.0));
+                let params = state.visual_params(bounds, &iced::Theme::Dark).unwrap();
+                if !on {
+                    assert!(
+                        params.melody.is_none() && state.thread.is_empty(),
+                        "{mode:?}"
+                    );
+                    continue;
+                }
+                let melody = params.melody.expect("the thread is on");
+                let ([x, y], _) = melody.bead.expect("a bead while the tone sings");
+                let expected = view_x(&settings, state.effective_range.unwrap())(220.0);
+                assert!(
+                    (x - expected).abs() < 2e-3,
+                    "{mode:?}: bead at {x}, 220 Hz at {expected}"
+                );
+                let smooth = mode == SpectrumDisplayMode::Smooth;
+                assert_eq!(Some(y), line_level_at(&state.points[0], x, smooth));
+                assert!(melody.points.len() > 10);
+
+                // The voice stops: the bead goes, the thread falls away, then all is quiet.
+                play(&mut state, &silence[..rate.frames(0.5)]);
+                assert!(state.melody.as_ref().unwrap().bead.is_none());
+                assert!(!state.thread.is_empty() && !state.is_quiescent());
+                play(&mut state, &silence);
+                assert!(state.thread.is_empty() && state.is_quiescent(), "{mode:?}");
+            }
+        }
+    }
 
     #[test]
     fn grid_starts_at_the_displayed_minimum_frequency() {

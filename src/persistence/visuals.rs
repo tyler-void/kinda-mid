@@ -266,6 +266,8 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
     auto_range_span_db: Finite = Finite::must(30.0),
     // The main line's stroke in logical pixels.
     line_width: Finite = Finite::must(1.0),
+    // MelodyThread: the melody's pitch drips off the line as a thin lavender thread.
+    melody_thread: bool = false,
 });
 
 visual_settings!(SpectrogramSettings from SpectrogramConfig {

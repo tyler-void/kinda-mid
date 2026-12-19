@@ -115,6 +115,9 @@ The look in the demo:
 - `smooth_rise` / `smooth_fall`: how fast a band rises and falls, in seconds
   (0 follows every frame, as Easy Effects does); 0.22 falls about 20 dB/s.
 - `band_smoothing`: spreads each band over one critical band of hearing.
+- `melody_thread` (off by default): the melody's pitch drips off the spectrum
+  line as a thin lavender thread. The pitch comes from the whole mix, so it is
+  rough: it follows whatever harmonic sound leads.
 - `tilt_db`: dB per octave around 1 kHz; 4.5 makes typical music look level.
 - `visuals.width_basis` values are pixel-scale weights, each floored at its
   meter's minimum width: use values like 1150 and 570, not 3 and 1.

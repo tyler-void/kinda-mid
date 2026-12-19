@@ -104,6 +104,7 @@ settings_messages!(pane, settings, value {
     AutoRange(bool) => set(&mut settings.auto_range, value);
     AutoRangeSpan(f32) => settings.auto_range_span_db.set(value);
     LineWidth(f32) => settings.line_width.set(value);
+    MelodyThread(bool) => set(&mut settings.melody_thread, value);
 });
 
 settings_view! {
@@ -177,11 +178,13 @@ settings_view! {
         settings.reverse_frequency.then(|| "Reversed".into()),
         (settings.rotation != 0).then(|| quarter_turn_label(settings.rotation)),
         settings.show_grid.then(|| "Grid".into()),
+        settings.melody_thread.then(|| "Melody thread".into()),
         (primary && settings.peak_label != PeakLabelMode::Off).then(|| "Peak label".into()),
     ].into_iter().flatten().map(chip)] => form!(
         pick("Direction", FrequencyDirection::ALL, direction, Direction);
         quarter_turn_slider(settings.rotation, Rotation);
         toggle("Frequency grid", settings.show_grid, ShowGrid);
+        (!bars).then(|| toggle("Melody thread", settings.melody_thread, MelodyThread));
         primary.then(|| pick("Peak label", PeakLabelMode::ALL, settings.peak_label, PeakLabel));
         bars.then(|| slider!(
             "Bar count", settings.bar_count as f32, BARS_RANGE,
