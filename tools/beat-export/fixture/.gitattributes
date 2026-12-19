@@ -1,0 +1,2 @@
+# Raw little-endian float32: compared byte for byte by the Rust parity tests.
+*.f32 binary

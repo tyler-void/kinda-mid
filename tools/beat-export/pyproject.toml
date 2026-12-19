@@ -1,0 +1,33 @@
+[project]
+name = "beat-export"
+version = "0.0.0"
+description = "Phase 0 of kinda-mid's beat tracking: Beat This! Live Zero to ONNX, with parity, timing and song-change checks. Not shipped."
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    # CPJKU/beat_this_live, MIT code and weights, pinned to the commit this was measured on.
+    "beat-this @ git+https://github.com/CPJKU/beat_this_live@353065f154b5",
+    # The versions in beat_this_live's requirements.lock.txt (its requirements.txt pins torch 2.3.1,
+    # which lacks the flex_attention its model imports), so parity is against its own setup.
+    "torch==2.7.0",
+    "torchaudio==2.7.0",
+    "numpy==2.2.6",
+    "einops==0.8.0",
+    "rotary-embedding-torch==0.6.4",
+    # soxr 0.3.7 (the lock) is built against numpy 1 and cannot import beside numpy 2.2.6; 0.5
+    # wraps the same libsoxr at the same default (HQ) quality.
+    "soxr>=0.5",
+    "onnx>=1.16",
+    "onnxruntime>=1.18",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

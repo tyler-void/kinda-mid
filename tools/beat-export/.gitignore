@@ -1,0 +1,8 @@
+# Downloaded and generated; see README.md for how to get them back.
+.venv/
+checkpoints/
+*.onnx
+*.onnx.data
+songs/
+results/
+__pycache__/

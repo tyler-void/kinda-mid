@@ -1,0 +1,45 @@
+{
+  "source": {
+    "track": "kinda-mid's README demo track (take dark-3310), an original drumstep piece generated with ACE-Step 1.5 (https://github.com/ACE-Music/ACE-Step-1.5, MIT; output free to use)",
+    "from_seconds": 25.0,
+    "original_rate": "48000 Hz stereo FLAC, mixed to mono and resampled with soxr (HQ) to 22050 Hz"
+  },
+  "files": {
+    "audio_22050.f32": "mono float32 LE, 22050 Hz, 225351 samples ((512 - 1) * 441)",
+    "logmel_512x128.f32": "float32 LE, row-major [frame][mel], 512 x 128",
+    "beat_onnx.f32": "beat logits from one live_zero.onnx pass over the whole window, 512",
+    "downbeat_onnx.f32": "downbeat logits, same pass, 512",
+    "beat_torch.f32": "beat logits from the published model in torch (flex_attention), 512",
+    "downbeat_torch.f32": "downbeat logits, same, 512"
+  },
+  "preprocessing": {
+    "transform": "torchaudio.transforms.MelSpectrogram",
+    "sample_rate": 22050,
+    "n_fft": 1024,
+    "win_length": 1024,
+    "window": "hann (periodic)",
+    "hop_length": 441,
+    "center": true,
+    "pad_mode": "reflect",
+    "f_min": 30,
+    "f_max": 11000,
+    "n_mels": 128,
+    "mel_scale": "slaney",
+    "norm": null,
+    "normalized": "frame_length",
+    "power": 1,
+    "log": "log1p(1000 * mel)",
+    "output": "[frames, 128], frames = 1 + samples // 441, 50 fps"
+  },
+  "model": {
+    "name": "Beat This! Live Zero (CPJKU/beat_this_live @ 353065f, MIT)",
+    "checkpoint_sha256": "f95ddc8ce271dee67b1e14a883326017dbee95ef270ffb944a2af02733ab2ccd",
+    "onnx_sha256": "16e423558d1ae835c0e038c8cccac60f41b202d1ae6bd6dec2b4f2857bfdeee0",
+    "input": "logmel [1, 512, 128] float32",
+    "outputs": "beat, downbeat [1, 512] float32 logits"
+  },
+  "max_abs_diff_onnx_vs_torch": {
+    "beat": 1.0251998901367188e-05,
+    "downbeat": 1.1920928955078125e-05
+  }
+}
