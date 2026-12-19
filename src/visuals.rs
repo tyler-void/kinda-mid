@@ -86,6 +86,11 @@ pub mod loudness {
     pub mod state;
 }
 
+pub mod analysis;
+pub(crate) mod envelopes;
+pub(crate) mod onset;
+pub(crate) mod stereo_bands;
+
 pub mod oscilloscope {
     pub mod bands;
     pub mod processor;

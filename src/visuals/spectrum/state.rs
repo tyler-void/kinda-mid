@@ -141,6 +141,16 @@ impl SpectrumState {
         self.mid_detail
     }
 
+    /// The dB span drawn from the plot's floor (0) to its top (1), for offline analysis.
+    pub(in crate::visuals) fn db_range_for_analysis(&self) -> [f32; 2] {
+        [self.db_range.0, self.db_range.1]
+    }
+
+    /// The main curve's points as drawn, x and y in 0..1, for offline analysis.
+    pub(in crate::visuals) fn points_for_analysis(&self) -> &[[f32; 2]] {
+        &self.points[0]
+    }
+
     /// Lets the curve sink below the plot's floor into the lower `below` share of the widget,
     /// instead of resting on the floor; 0 keeps the plot filling the widget.
     pub(crate) fn set_overflow(&mut self, below: f32) {
