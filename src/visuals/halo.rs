@@ -8,6 +8,7 @@
 //! - treble: the surfaces catch light, as glints on the wax (or the lights) and a sheen on its rim.
 
 use crate::util::color::color_to_rgba;
+use crate::visuals::envelopes::{RELEASE_S, follow};
 use crate::visuals::registry::VisualContent;
 use crate::visuals::render::common::{RenderPipelineSpec, create_render_pipeline};
 use iced::advanced::widget::Widget;
@@ -28,9 +29,6 @@ const LIGHTS: [(Color, f32); 5] = [
 /// Dimmer than a web page's Halo: here the lights sit behind curves that must stay readable.
 const BRIGHTNESS: f32 = 0.42;
 const GRAIN: f32 = 0.05;
-// Each band's envelope rises quickly and falls back slowly, so the room breathes with the music.
-const ATTACK_S: f32 = 0.04;
-const RELEASE_S: [f32; 3] = [0.3, 0.3, 0.4];
 /// The strings' and motes' colours, cold to hot: ink-muted, lavender, mauve, spark teal.
 const CONTOURS: [Color; 4] = [
     Color::from_rgb8(108, 112, 134),
@@ -184,11 +182,6 @@ impl HaloState {
             mouth: self.mouth.map(|spring| spring.bend),
         }
     }
-}
-
-fn follow(current: f32, target: f32, dt: f32, release: f32) -> f32 {
-    let tau = if target > current { ATTACK_S } else { release };
-    current + (target - current) * (1.0 - (-dt / tau).exp())
 }
 
 struct Halo<'a> {
