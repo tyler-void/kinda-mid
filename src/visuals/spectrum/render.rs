@@ -122,6 +122,7 @@ impl SpectrumParams {
                     clip,
                     [color, rgba_scale_alpha(color, 0.0)],
                     true,
+                    [1.0, 1.0],
                 ));
             }
             c0 = c1;

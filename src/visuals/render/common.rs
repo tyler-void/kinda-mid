@@ -299,7 +299,26 @@ pub(in crate::visuals) fn baseline_segment_instance(
     clip: ClipTransform,
     [color0, color1]: [[f32; 4]; 2],
     fade: bool,
+    [weight0, weight1]: [f32; 2],
 ) -> SdfInstance {
+    // `weight0` / `weight1` scale the alpha at `p0` / `p1`, interpolated across the segment. With
+    // `fade` the colours run from the trace (color0) to the baseline (color1), so the weights
+    // travel in `params` (y = 1 + weight1, z = weight0); otherwise they scale each end's colour.
+    let (color0, color1, flag, weight0) = if fade {
+        (
+            color0,
+            color1,
+            1.0 + weight1.clamp(0.0, 1.0),
+            weight0.clamp(0.0, 1.0),
+        )
+    } else {
+        (
+            crate::util::color::rgba_scale_alpha(color0, weight0),
+            crate::util::color::rgba_scale_alpha(color1, weight1),
+            0.0,
+            0.0,
+        )
+    };
     SdfInstance {
         p0: clip.to_clip(p0.0, p0.1),
         p1: clip.to_clip(p1.0, p1.1),
@@ -307,8 +326,8 @@ pub(in crate::visuals) fn baseline_segment_instance(
         color1,
         params: [
             1.0 - (baseline - clip.origin[1]) * clip.scale[1],
-            if fade { 1.0 } else { 0.0 },
-            0.0,
+            flag,
+            weight0,
             SdfInstance::BASELINE,
         ],
     }
@@ -431,15 +450,17 @@ pub fn extend_filled_line_faded(
         }
     };
     let scaled = |color: [f32; 4], x: f32| crate::util::color::rgba_scale_alpha(color, weight(x));
+    // Each end of a fill segment takes its own fade weight, so a long flat segment fades
+    // smoothly instead of in steps (one weight per segment drew hard-edged blocks).
     let mut push_fill = |p0: (f32, f32), p1: (f32, f32)| {
-        let x = (p0.0 + p1.0) * 0.5;
         out.push(baseline_segment_instance(
             p0,
             p1,
             baseline,
             clip,
-            [scaled(fill[0], x), scaled(fill[1], x)],
+            fill,
             true,
+            [weight(p0.0), weight(p1.0)],
         ))
     };
     for &[p0, p1] in pts.array_windows() {
@@ -947,7 +968,36 @@ mod tests {
         let ends = [pts[0], (2.0, 20.0), pts[1], pts[2], pts[3]].map(|(x, y)| clip.to_clip(x, y));
         let fills: Vec<_> = out[..4].iter().map(|i| [i.p0, i.p1]).collect();
         assert_eq!(fills, ends.windows(2).collect::<Vec<_>>());
-        assert!(out[..4].iter().all(|i| i.params[1] == 1.0));
+        // Fading to the baseline at full weight on both ends: y = 1 + weight at p1, z = at p0.
+        assert!(
+            out[..4]
+                .iter()
+                .all(|i| i.params[1] == 2.0 && i.params[2] == 1.0)
+        );
         assert_eq!(out.len(), 4 + pts.len() - 1);
+    }
+
+    #[test]
+    fn faded_fill_weights_each_end_of_a_segment() {
+        let clip =
+            ClipTransform::from_bounds(Rectangle::new(Point::ORIGIN, Size::new(100.0, 40.0)));
+        // One long flat segment across the whole fade zone: its ends get their own weights.
+        let pts = [(0.0, 10.0), (20.0, 10.0), (80.0, 10.0), (100.0, 10.0)];
+        let mut out = Vec::new();
+        extend_filled_line_faded(
+            &mut out,
+            &pts,
+            30.0,
+            1.0,
+            [1.0; 4],
+            [[1.0; 4]; 2],
+            clip,
+            0.4,
+        );
+        let weights: Vec<[f32; 2]> = out[..3]
+            .iter()
+            .map(|i| [i.params[2], i.params[1] - 1.0])
+            .collect();
+        assert_eq!(weights, [[0.0, 0.5], [0.5, 0.5], [0.5, 0.0]]);
     }
 }

@@ -53,6 +53,8 @@ fn vs_main(input: InstanceInput, @builtin(vertex_index) vertex: u32) -> VertexOu
                 let trace_y = mix(input.p0.y, input.p1.y, endpoint);
                 let on_trace = select(trace_y < input.params.x, trace_y > input.params.x, parity > 0.5);
                 color = select(input.color1, input.color0, on_trace);
+                // The ends' alpha weights (z at p0, y - 1 at p1), interpolated across.
+                color.a *= mix(input.params.z, input.params.y - 1.0, endpoint);
             } else {
                 color = mix(input.color0, input.color1, endpoint);
             }
