@@ -117,6 +117,7 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
             if i == 0 { 0.0 } else { dt },
             spectrum.voices(),
             spectrum.mid_detail(),
+            None,
         );
         let placement = stereo.frame(dt);
         let start = records.len();

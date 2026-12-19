@@ -72,6 +72,7 @@ pub enum ConfigMessage {
     LayoutChanged(WindowLayout),
     BackdropChanged(Backdrop),
     SparksChanged(Sparks),
+    ChromaToggled(bool),
     SpectrumShareChanged(u32),
     BarModeToggled(bool),
     BarAlignmentChanged(BarAlignment),
@@ -180,6 +181,7 @@ impl ConfigPage {
             ConfigMessage::SparksChanged(value) => {
                 settings.edit(|s| s.main_window.sparks = value);
             }
+            ConfigMessage::ChromaToggled(value) => settings.edit(|s| s.main_window.chroma = value),
             ConfigMessage::SpectrumShareChanged(value) => {
                 let share = value.clamp(SpectrumShare::MIN, SpectrumShare::MAX);
                 settings.edit(|s| s.main_window.spectrum_share = SpectrumShare::must(share));
@@ -336,6 +338,11 @@ impl ConfigPage {
             (window.backdrop != Backdrop::Plain)
                 .then(|| pick("Treble", Sparks::ALL, window.sparks, ConfigMessage::SparksChanged));
         );
+        // The chord colours tint a lit backdrop; a plain one has nothing to tint.
+        if window.backdrop != Backdrop::Plain {
+            let chroma = toggle("Chord colours", window.chroma, ConfigMessage::ChromaToggled);
+            content = content.push(chroma);
+        }
         if window.layout == WindowLayout::Stacked {
             let share = window.spectrum_share.get();
             let range = SliderRange::new(SpectrumShare::MIN as f32, SpectrumShare::MAX as f32, 1.0);

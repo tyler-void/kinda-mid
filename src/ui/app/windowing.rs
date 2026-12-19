@@ -11,7 +11,7 @@ use crate::persistence::settings::{
 };
 #[cfg(target_os = "linux")]
 use crate::persistence::settings::{BarAlignment, clamp_bar_height};
-use crate::ui::visuals::Arrangement;
+use crate::ui::visuals::{Arrangement, LitBackdrop};
 use crate::ui::widgets::scroll_glow::ScrollGlow;
 use crate::visuals::registry::VisualContent;
 use iced::{Size, Task, exit, window};
@@ -295,25 +295,25 @@ impl UiApp {
         let arrangement = self.arrangement();
         self.visuals_page.arrange(arrangement);
         let backdrop = self.halo_on();
-        self.visuals_page.set_halo(backdrop, self.soft_sparks());
+        self.visuals_page.set_halo(backdrop);
         self.frames.borrow_mut().set_ambient(backdrop.is_some());
         Task::batch(tasks)
     }
 
-    /// The lit backdrop, `Some(lava)`, belongs to the main window, not the bar.
-    pub(super) fn halo_on(&self) -> Option<bool> {
-        let settings = &self.settings_handle.borrow().data;
-        match settings.main_window.backdrop {
-            _ if self.main_window.is_bar() => None,
-            Backdrop::Plain => None,
-            Backdrop::Halo => Some(false),
-            Backdrop::Lava => Some(true),
-        }
-    }
-
-    /// Whether the lit backdrop draws its treble as soft sparks (PannedSparks).
-    pub(super) fn soft_sparks(&self) -> bool {
-        self.settings_handle.borrow().data.main_window.sparks == Sparks::Soft
+    /// The lit backdrop belongs to the main window, not the bar.
+    pub(super) fn halo_on(&self) -> Option<LitBackdrop> {
+        let window = &self.settings_handle.borrow().data.main_window;
+        let lava = match window.backdrop {
+            _ if self.main_window.is_bar() => return None,
+            Backdrop::Plain => return None,
+            Backdrop::Halo => false,
+            Backdrop::Lava => true,
+        };
+        Some(LitBackdrop {
+            lava,
+            chroma: window.chroma,
+            soft_sparks: window.sparks == Sparks::Soft,
+        })
     }
 
     /// The main window's arrangement from the settings; the bar is always a row.

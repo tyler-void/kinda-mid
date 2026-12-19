@@ -7,8 +7,12 @@
 //!   second against the first spreads or rounds the lips, and the fine mid detail ripples it;
 //! - treble: the surfaces catch light, as glints on the wax (or the lights) and a sheen on its rim;
 //!   or, with soft sparks (PannedSparks), as soft discs where the treble sits left or right.
+//!
+//! With chord colours on, the harmony tints the room: the lights (and the wax) take the colours
+//! of the chord being played, set round the circle of fifths.
 
-use crate::util::color::color_to_rgba;
+use crate::dsp::PITCH_CLASSES;
+use crate::util::color::{color_to_rgba, lerp_color};
 use crate::visuals::envelopes::{RELEASE_S, follow};
 use crate::visuals::registry::VisualContent;
 use crate::visuals::render::common::{RenderPipelineSpec, create_render_pipeline};
@@ -34,6 +38,29 @@ const LIGHTS: [(Color, f32); 5] = [
     (Color::from_rgb8(203, 166, 247), 0.65),
     (Color::from_rgb8(148, 226, 213), 0.50),
 ];
+/// The 12 Catppuccin Mocha accents round the circle of fifths, from C: C red, G peach, D yellow,
+/// A green, E teal, B sky, F# sapphire, C# blue, G# lavender, D# mauve, A# pink, F maroon.
+/// Rosewater and flamingo stay out: they are kept for glints and sparks.
+const CIRCLE: [Color; PITCH_CLASSES] = [
+    Color::from_rgb8(0xF3, 0x8B, 0xA8),
+    Color::from_rgb8(0xFA, 0xB3, 0x87),
+    Color::from_rgb8(0xF9, 0xE2, 0xAF),
+    Color::from_rgb8(0xA6, 0xE3, 0xA1),
+    Color::from_rgb8(0x94, 0xE2, 0xD5),
+    Color::from_rgb8(0x89, 0xDC, 0xEB),
+    Color::from_rgb8(0x74, 0xC7, 0xEC),
+    Color::from_rgb8(0x89, 0xB4, 0xFA),
+    Color::from_rgb8(0xB4, 0xBE, 0xFE),
+    Color::from_rgb8(0xCB, 0xA6, 0xF7),
+    Color::from_rgb8(0xF5, 0xC2, 0xE7),
+    Color::from_rgb8(0xEB, 0xA0, 0xAC),
+];
+/// The chord estimate hears the chroma averaged over this long (s), so passing notes blur away.
+const CHROMA_SMOOTHING_S: f32 = 0.6;
+/// A new root takes over only when its triad scores this much above the current root's.
+const ROOT_MARGIN: f32 = 1.12;
+/// A light's colour is 95% of the way to a new chord's colour after this long (s).
+const COLOUR_EASE_S: f32 = 2.5;
 /// Dimmer than a web page's Halo: here the lights sit behind curves that must stay readable.
 const BRIGHTNESS: f32 = 0.42;
 const GRAIN: f32 = 0.05;
@@ -96,6 +123,89 @@ impl Spring {
     }
 }
 
+/// Where pitch class `class` (C = 0, C# = 1, ...) sits round the circle of fifths (C = 0, G = 1, ...).
+fn circle_position(class: usize) -> usize {
+    class * 7 % PITCH_CLASSES
+}
+
+/// How well the chroma fits a triad on `root`: root + third + fifth, plus half the root again
+/// (so a chord is told from its relative), the larger of major and minor; and whether the minor won.
+fn triad_score(chroma: &[f32; PITCH_CLASSES], root: usize) -> (f32, bool) {
+    let at = |interval: usize| chroma[(root + interval) % PITCH_CLASSES];
+    let (major, minor) = (at(4), at(3));
+    (1.5 * at(0) + at(7) + major.max(minor), minor > major)
+}
+
+/// The root the chord estimate holds after hearing `chroma`: the best triad's, unless `current`
+/// scores within `ROOT_MARGIN` of it. Silence keeps the current root.
+fn choose_root(chroma: &[f32; PITCH_CLASSES], current: Option<usize>) -> Option<usize> {
+    let scores: [f32; PITCH_CLASSES] = std::array::from_fn(|root| triad_score(chroma, root).0);
+    let (best, &top) = scores
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))?;
+    if top.is_nan() || top <= f32::MIN_POSITIVE {
+        return current;
+    }
+    match current {
+        Some(root) if top <= scores[root] * ROOT_MARGIN => Some(root),
+        _ => Some(best),
+    }
+}
+
+/// The five lights' colours for a chord on `root`, in 0.1's slots: the root, the next fifth,
+/// their mix (the slot of 0.1's bridge light), the previous fifth and the fifth after next.
+/// Neighbours on the circle are the closely related chords, so the lit colours are analogous.
+fn chord_lights(root: usize) -> [Color; 5] {
+    let position = circle_position(root);
+    let at = |step: usize| CIRCLE[(position + step) % PITCH_CLASSES];
+    [
+        at(0),
+        at(1),
+        lerp_color(at(0), at(1), 0.5),
+        at(PITCH_CLASSES - 1),
+        at(2),
+    ]
+}
+
+/// The chord estimate and the lights' colours easing toward it.
+#[derive(Clone, Copy)]
+struct ChordColours {
+    // The chroma smoothed over `CHROMA_SMOOTHING_S`.
+    chroma: [f32; PITCH_CLASSES],
+    root: Option<usize>,
+    colours: [Color; 5],
+}
+
+impl Default for ChordColours {
+    // Until a chord is heard, 0.1's colours.
+    fn default() -> Self {
+        Self {
+            chroma: [0.0; PITCH_CLASSES],
+            root: None,
+            colours: LIGHTS.map(|(color, _)| color),
+        }
+    }
+}
+
+impl ChordColours {
+    fn advance(&mut self, chroma: &[f32; PITCH_CLASSES], dt: f32) -> [Color; 5] {
+        let smoothing = 1.0 - (-dt / CHROMA_SMOOTHING_S).exp();
+        for (smoothed, &energy) in self.chroma.iter_mut().zip(chroma) {
+            *smoothed += (energy.max(0.0) - *smoothed) * smoothing;
+        }
+        self.root = choose_root(&self.chroma, self.root);
+        if let Some(root) = self.root {
+            // e^-3 is 5% left: there at `COLOUR_EASE_S`.
+            let ease = 1.0 - (-3.0 * dt / COLOUR_EASE_S).exp();
+            for (colour, target) in self.colours.iter_mut().zip(chord_lights(root)) {
+                *colour = lerp_color(*colour, target, ease);
+            }
+        }
+        self.colours
+    }
+}
+
 pub struct HaloState {
     // The wall clock of the last frame drawn, for `tick`.
     last: Option<Instant>,
@@ -110,6 +220,7 @@ pub struct HaloState {
     mouth: [Spring; 2],
     // The treble's soft sparks, when they replace the glints.
     sparks: Sparks,
+    chord: ChordColours,
 }
 
 impl Default for HaloState {
@@ -125,6 +236,7 @@ impl Default for HaloState {
                 ..Spring::default()
             }; 2],
             sparks: Sparks::default(),
+            chord: ChordColours::default(),
         }
     }
 }
@@ -138,6 +250,8 @@ pub(crate) struct Frame {
     pub(crate) mouth: [f32; 2],
     /// The mids' first and second formant levels (0..1) the mouth follows.
     pub(crate) formants: [f32; 2],
+    /// The lights' colours; their peak alphas stay `LIGHTS`'.
+    pub(crate) lights: [Color; 5],
 }
 
 /// The mean of the mid detail over `band` (Hz); the detail spans 250 Hz-4 kHz, log-spaced.
@@ -164,11 +278,13 @@ impl HaloState {
     /// springs at most 0.25 s, so the first frame after a stall is one long step, not a jump.
     /// Moves each band's envelope toward its level (0..1) and the strings after the mids. Takes
     /// time as a number, so it runs as well on a synthetic clock (offline analysis, tests).
+    /// With chord colours on (`chroma` is `Some`), the lights' colours follow the harmony.
     pub(crate) fn advance(
         &mut self,
         dt: f32,
         voices: [f32; 3],
         detail: [f32; MID_DETAIL],
+        chroma: Option<&[f32; PITCH_CLASSES]>,
     ) -> Frame {
         self.time += dt.max(0.0);
         let dt = dt.clamp(0.0, 0.25);
@@ -193,12 +309,21 @@ impl HaloState {
         for (spring, target) in self.mouth.iter_mut().zip([open, spread]) {
             spring.step(target, MOUTH_HZ, dt);
         }
+        let lights = match chroma {
+            Some(chroma) => self.chord.advance(chroma, dt),
+            // Off: 0.1's colours, and the next time it is turned on it starts from them.
+            None => {
+                self.chord = ChordColours::default();
+                LIGHTS.map(|(color, _)| color)
+            }
+        };
         Frame {
             time: self.time,
             energy: self.energy,
             strings: self.strings.map(|string| string.bend),
             mouth: self.mouth.map(|spring| spring.bend),
             formants: [first, second],
+            lights,
         }
     }
 }
@@ -209,18 +334,20 @@ struct Halo<'a> {
     lava: bool,
     open_floor: bool,
     soft_sparks: bool,
+    chroma: bool,
 }
 
 /// The backdrop, sized to fill; `spectrum` drives the bass pulse when it is shown, and `lava`
 /// draws the lights as merging metaballs instead of soft glows. `open_floor` places the mouth
 /// for the open-floor layout; `soft_sparks` draws the treble as soft sparks placed by its pan
-/// instead of 0.1's glints.
+/// instead of 0.1's glints; `chroma` colours the lights by the chord being played.
 pub(crate) fn halo<'a, M: 'a>(
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
     lava: bool,
     open_floor: bool,
     soft_sparks: bool,
+    chroma: bool,
 ) -> Element<'a, M> {
     Element::new(Halo {
         state,
@@ -228,6 +355,7 @@ pub(crate) fn halo<'a, M: 'a>(
         lava,
         open_floor,
         soft_sparks,
+        chroma,
     })
 }
 
@@ -238,18 +366,19 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
 
     crate::macros::widget_method!(draw this; _, renderer, _, _, layout, _, _ => {
         use iced_wgpu::primitive::Renderer as _;
-        let (voices, detail, treble_pan) = match this.spectrum {
+        let (voices, detail, treble_pan, chroma) = match this.spectrum {
             Some(VisualContent::Spectrum(state)) => {
                 let state = state.borrow();
-                (state.voices(), state.mid_detail(), state.treble_pan())
+                (state.voices(), state.mid_detail(), state.treble_pan(), state.chroma())
             }
-            _ => ([0.0; 3], [0.0; MID_DETAIL], 0.0),
+            _ => ([0.0; 3], [0.0; MID_DETAIL], 0.0, [0.0; PITCH_CLASSES]),
         };
+        let chroma = this.chroma.then_some(&chroma);
         let bounds = layout.bounds();
         let lava = this.lava;
         let mut state = this.state.borrow_mut();
         let dt = state.tick(Instant::now());
-        let frame = state.advance(dt, voices, detail);
+        let frame = state.advance(dt, voices, detail, chroma);
         let sparks = if this.soft_sparks {
             let surfaces = Surfaces {
                 size: [bounds.width, bounds.height],
@@ -303,9 +432,9 @@ impl HaloParams {
     fn uniforms(&self, scale: f32) -> Uniforms {
         Uniforms {
             ground: color_to_rgba(GROUND),
-            lights: LIGHTS.map(|(color, alpha)| {
-                let [r, g, b, _] = color_to_rgba(color);
-                [r, g, b, alpha]
+            lights: std::array::from_fn(|i| {
+                let [r, g, b, _] = color_to_rgba(self.frame.lights[i]);
+                [r, g, b, LIGHTS[i].1]
             }),
             motion: [
                 self.frame.time,
@@ -687,10 +816,10 @@ mod tests {
     #[test]
     fn the_drift_clock_keeps_wall_time_while_envelopes_take_capped_steps() {
         let mut state = HaloState::default();
-        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
-        state.advance(1.0 / 60.0, [0.0; 3], [0.0; MID_DETAIL]);
+        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL], None);
+        state.advance(1.0 / 60.0, [0.0; 3], [0.0; MID_DETAIL], None);
         // A 30 s stall (a hidden window): the drift moves on the full 30 s ...
-        let frame = state.advance(30.0, [1.0; 3], [0.0; MID_DETAIL]);
+        let frame = state.advance(30.0, [1.0; 3], [0.0; MID_DETAIL], None);
         assert!(
             (frame.time - (30.0 + 1.0 / 60.0)).abs() < 1e-3,
             "{}",
@@ -698,11 +827,13 @@ mod tests {
         );
         // ... the envelopes one 0.25 s step: exactly what 0.25 s would have done.
         let mut capped = HaloState::default();
-        capped.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
-        capped.advance(1.0 / 60.0, [0.0; 3], [0.0; MID_DETAIL]);
+        capped.advance(0.0, [0.0; 3], [0.0; MID_DETAIL], None);
+        capped.advance(1.0 / 60.0, [0.0; 3], [0.0; MID_DETAIL], None);
         assert_eq!(
             frame.energy,
-            capped.advance(0.25, [1.0; 3], [0.0; MID_DETAIL]).energy
+            capped
+                .advance(0.25, [1.0; 3], [0.0; MID_DETAIL], None)
+                .energy
         );
         // tick: wall-clock seconds since the last frame, 0 for the first.
         let mut ticking = HaloState::default();
@@ -715,15 +846,19 @@ mod tests {
     #[test]
     fn bass_envelope_rises_fast_and_falls_slowly() {
         let mut state = HaloState::default();
-        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
+        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL], None);
         let [up, ..] = state
-            .advance(0.05, [1.0, 0.0, 0.0], [0.0; MID_DETAIL])
+            .advance(0.05, [1.0, 0.0, 0.0], [0.0; MID_DETAIL], None)
             .energy;
         assert!(up > 0.6, "{up}");
-        let [down, ..] = state.advance(0.05, [0.0; 3], [0.0; MID_DETAIL]).energy;
+        let [down, ..] = state
+            .advance(0.05, [0.0; 3], [0.0; MID_DETAIL], None)
+            .energy;
         assert!(down > 0.5 * up, "{down} vs {up}");
         // A stalled frame is capped, so the first frame after a pause cannot jump.
-        let [after_pause, ..] = state.advance(30.0, [1.0; 3], [0.0; MID_DETAIL]).energy;
+        let [after_pause, ..] = state
+            .advance(30.0, [1.0; 3], [0.0; MID_DETAIL], None)
+            .energy;
         assert!(after_pause < 1.0);
     }
 
@@ -743,7 +878,7 @@ mod tests {
         let settle = |detail: [f32; MID_DETAIL]| {
             let mut state = HaloState::default();
             (0..90)
-                .map(|_| state.advance(0.016, [0.0; 3], detail).mouth)
+                .map(|_| state.advance(0.016, [0.0; 3], detail, None).mouth)
                 .last()
                 .unwrap()
         };
@@ -758,9 +893,9 @@ mod tests {
     #[test]
     fn strings_leap_with_their_slice_and_spring_back_straight() {
         let mut state = HaloState::default();
-        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
+        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL], None);
         let frame = |state: &mut HaloState, detail: [f32; MID_DETAIL]| {
-            state.advance(0.016, [0.0; 3], detail).strings
+            state.advance(0.016, [0.0; 3], detail, None).strings
         };
         // Only the lowest string's slice sounds: it leaps (overshooting), the others stay still.
         let mut detail = [0.0; MID_DETAIL];
@@ -779,5 +914,141 @@ mod tests {
             "{:?}",
             &rest[..4]
         );
+    }
+
+    // A chroma with energy `level` in each of `classes`.
+    fn chroma_of(notes: &[(usize, f32)]) -> [f32; PITCH_CLASSES] {
+        let mut chroma = [0.0; PITCH_CLASSES];
+        for &(class, level) in notes {
+            chroma[class] = level;
+        }
+        chroma
+    }
+
+    #[test]
+    fn a_pure_triad_from_the_spectrum_names_its_root_and_quality() {
+        // C-E-G and its octave through the dsp's chroma pass, on the spectrum's own bin grid.
+        let bins: Vec<f32> = (0..4_096).map(|k| k as f32 * 48_000.0 / 16_384.0).collect();
+        let mut db = vec![-120.0; bins.len()];
+        for hz in [130.81, 164.81, 196.0, 261.63, 329.63, 392.0] {
+            db[(hz * 16_384.0 / 48_000.0_f32).round() as usize] = -24.0;
+        }
+        let chroma = crate::dsp::chroma(&bins, &db, -120.0);
+        assert_eq!(choose_root(&chroma, None), Some(0));
+        assert!(!triad_score(&chroma, 0).1, "C major, not minor");
+        // A minor (A-C-E) shares two notes with C major and still names A, minor.
+        let a_minor = chroma_of(&[(9, 1.0), (0, 1.0), (4, 1.0)]);
+        assert_eq!(choose_root(&a_minor, None), Some(9));
+        assert!(triad_score(&a_minor, 9).1);
+        // Silence names nothing, and keeps whatever was named.
+        assert_eq!(choose_root(&[0.0; PITCH_CLASSES], None), None);
+        assert_eq!(choose_root(&[0.0; PITCH_CLASSES], Some(4)), Some(4));
+    }
+
+    #[test]
+    fn a_new_root_wins_only_by_twelve_percent() {
+        // C and F# share no triad note, so each scores only its own root (1.5 x its energy) and
+        // every other root scores at most one of the two energies.
+        let held = |f_sharp: f32| choose_root(&chroma_of(&[(0, 1.0), (6, f_sharp)]), Some(0));
+        assert_eq!(held(1.10), Some(0), "10% louder does not take over");
+        assert_eq!(held(1.119), Some(0));
+        assert_eq!(held(1.13), Some(6), "13% louder does");
+        // With nothing held, the best root wins outright.
+        assert_eq!(
+            choose_root(&chroma_of(&[(0, 1.0), (6, 1.01)]), None),
+            Some(6)
+        );
+    }
+
+    #[test]
+    fn the_circle_of_fifths_maps_each_root_to_its_accent_and_neighbours() {
+        let hex = |color: Color| {
+            let [r, g, b, _] = color.into_rgba8();
+            format!("#{r:02x}{g:02x}{b:02x}")
+        };
+        // C G D A E B F# C# G# D# A# F, as pitch classes.
+        let fifths = [0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5];
+        let accents = [
+            "#f38ba8", "#fab387", "#f9e2af", "#a6e3a1", "#94e2d5", "#89dceb", "#74c7ec", "#89b4fa",
+            "#b4befe", "#cba6f7", "#f5c2e7", "#eba0ac",
+        ];
+        for (step, (&class, accent)) in fifths.iter().zip(accents).enumerate() {
+            assert_eq!(circle_position(class), step);
+            assert_eq!(hex(chord_lights(class)[0]), accent, "root {class}");
+        }
+        // On C: red root, peach next fifth, their mix, maroon previous fifth, yellow after next.
+        let [root, next, mix, previous, after] = chord_lights(0).map(hex);
+        assert_eq!(
+            [root, next, previous, after],
+            ["#f38ba8", "#fab387", "#eba0ac", "#f9e2af"]
+        );
+        // The mix sits halfway, as 0.1's bridge sits between peach and pink.
+        assert_eq!(mix, hex(lerp_color(CIRCLE[0], CIRCLE[1], 0.5)));
+        // Round the circle's end: F wraps to C and G.
+        let on_f = chord_lights(5).map(hex);
+        assert_eq!(
+            [&on_f[0], &on_f[1], &on_f[3], &on_f[4]],
+            ["#eba0ac", "#f38ba8", "#f5c2e7", "#fab387"]
+        );
+    }
+
+    #[test]
+    fn colours_ease_to_the_chord_over_two_and_a_half_seconds_and_stay_off_by_default() {
+        let distance = |a: [Color; 5], b: [Color; 5]| {
+            a.iter()
+                .zip(&b)
+                .map(|(a, b)| {
+                    (a.r - b.r)
+                        .abs()
+                        .max((a.g - b.g).abs())
+                        .max((a.b - b.b).abs())
+                })
+                .fold(0.0, f32::max)
+        };
+        let zero = [0.0; MID_DETAIL];
+        let mut state = HaloState::default();
+        // The frame after `seconds` of 16 ms frames.
+        let frames = |state: &mut HaloState, seconds: f32, chroma: Option<&[f32; 12]>| {
+            let mut frame = None;
+            for _ in 0..(seconds / 0.016).round() as usize {
+                frame = Some(state.advance(0.016, [0.0; 3], zero, chroma));
+            }
+            frame.unwrap()
+        };
+        let lights = |frame: Frame| {
+            let params = HaloParams {
+                bounds: Rectangle::new(iced::Point::ORIGIN, iced::Size::new(10.0, 10.0)),
+                frame,
+                lava: false,
+                mouth: MOUTH_STACKED,
+                soft_sparks: false,
+                sparks: Vec::new(),
+            };
+            params.uniforms(1.0).lights
+        };
+        // 0.1's uniforms, as they were written before chord colours.
+        let classic = LIGHTS.map(|(color, alpha)| {
+            let [r, g, b, _] = color_to_rgba(color);
+            [r, g, b, alpha]
+        });
+        let off = LIGHTS.map(|(color, _)| color);
+        // Off: exactly 0.1's colours, whatever plays.
+        let a_major = chroma_of(&[(9, 1.0), (1, 1.0), (4, 1.0)]);
+        assert_eq!(lights(frames(&mut state, 1.0, None)), classic);
+        // On but silent: still 0.1's colours.
+        assert_eq!(frames(&mut state, 1.0, Some(&[0.0; 12])).lights, off);
+        // A chord: the colours start from 0.1's and ease toward A's.
+        let target = chord_lights(9);
+        let start = distance(off, target);
+        let halfway = distance(frames(&mut state, 1.0, Some(&a_major)).lights, target);
+        let there = frames(&mut state, 1.5, Some(&a_major));
+        let left = distance(there.lights, target);
+        assert!(halfway > 0.1 * start, "{halfway} of {start} after 1 s");
+        assert!(left < 0.06 * start, "{left} of {start} after 2.5 s");
+        // The alphas never move: they are 0.1's peaks.
+        let alphas = lights(there).map(|light| light[3]);
+        assert_eq!(alphas, LIGHTS.map(|(_, alpha)| alpha));
+        // Turned off, it is 0.1 again at once.
+        assert_eq!(lights(frames(&mut state, 0.016, None)), classic);
     }
 }
