@@ -5,58 +5,6 @@
 // keep the console for their logs.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod domain;
-mod dsp;
-mod infra;
-mod macros;
-mod meter;
-mod persistence;
-mod ui;
-mod util;
-mod visuals;
-
-use infra::AudioBackend;
-use persistence::settings::SettingsHandle;
-use std::{cell::RefCell, process::ExitCode, rc::Rc};
-use tracing::{error, info};
-use tracing_subscriber::{EnvFilter, fmt};
-use ui::UiConfig;
-
-fn main() -> ExitCode {
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("kinda_mid=info"));
-    if let Err(err) = fmt()
-        .with_env_filter(env_filter)
-        .with_target(false)
-        .compact()
-        .try_init()
-    {
-        eprintln!("[telemetry] failed to initialise tracing subscriber: {err}");
-    }
-    info!("kinda-mid starting up");
-
-    let settings_handle = SettingsHandle::load_and_watch();
-    let capture_config = settings_handle.borrow().data.capture_config();
-    let (mut backend, capture, audio) = match AudioBackend::start(capture_config) {
-        Ok(backend) => backend,
-        Err(err) => {
-            error!("[capture] failed to start the audio backend: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let ui_config = UiConfig {
-        capture,
-        audio: Rc::new(RefCell::new(Some(audio))),
-        settings_handle: settings_handle.clone(),
-    };
-    let exit_code = match ui::run(ui_config) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            error!("[ui] failed: {err}");
-            ExitCode::FAILURE
-        }
-    };
-    settings_handle.flush();
-    backend.shutdown();
-    exit_code
+fn main() -> std::process::ExitCode {
+    kinda_mid::run()
 }
