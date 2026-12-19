@@ -4,7 +4,11 @@
 
 ![kinda-mid playing: a smooth pink spectrum curve rising toward the treble over violet lava-lamp wax, a lavender ridgeline mouth beneath it, a teal blob on the right, and an oscilloscope trace and a stereometer dot cloud along the bottom](https://github.com/user-attachments/assets/4e7aeb68-a0db-4dbf-b16d-5f39956874fa)
 
-https://github.com/user-attachments/assets/f8029c2a-44d0-4f8e-be4b-3f1772c5ae89
+https://github.com/user-attachments/assets/665f20dc-9795-4c29-aa73-617999b0abfd
+
+With sound: the build, a beat of silence, then the drop, where the wax swells and the bass climbs the
+spectrum. The track is an original drumstep piece made for this demo with
+[ACE-Step 1.5](https://github.com/ACE-Music/ACE-Step-1.5) (MIT).
 
 A spectrum that looks and moves like Easy Effects', an oscilloscope and a
 stereometer in one window, over a backdrop the music plays: the bass pulses

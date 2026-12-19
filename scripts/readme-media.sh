@@ -11,6 +11,10 @@
 # Environment:
 #   GEOM      capture region "x,y WxH" (default: pick it with slurp). Cover the whole window, from
 #             the spectrum's frequency labels to the bottom of the stereometer.
+#   OUTPUT    record a whole output instead of a region. Best: kinda-mid alone in a headless
+#             Wayfire (WLR_BACKENDS=headless, its own config with no [autostart]), recorded with
+#             WAYLAND_DISPLAY set to its socket and OUTPUT=HEADLESS-1, so nothing on the desktop
+#             (notifications, workspace switches, other windows) can get into the take.
 #   AUDIO     record: a monitor source to record too (default: none). The music must be free to
 #             publish. List sources with: pactl list short sources | grep monitor
 #   LOSSLESS  record: 1 for lossless RGB (libx264rgb crf 0). On gloriousarch it repeats ~17% of
@@ -19,6 +23,10 @@
 #   LEN       video: seconds to use (default: the rest of the take).
 #   TARGET    video: file size to aim for in bytes (default 9500000, under the 10 MB cap).
 #   WIDTH     video: output width (default 1280); never wider than the capture.
+#   SONG      video: the original audio file, used instead of the take's own (re-encoded) audio.
+#   SONG_AT   video: the song's time (s) at the take's t=0, e.g. found by cross-correlating the
+#             take's audio with the song. Without SONG, the take's audio track (if any) is used.
+#   ABR       video: audio bitrate in kb/s (default 160), taken out of the TARGET budget.
 set -euo pipefail
 
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -43,8 +51,14 @@ case $cmd in
 record)
     mkdir -p "$SRC"
     [[ -e $RAW ]] && die "$RAW exists; move it away first"
-    geom=${GEOM:-$(slurp)}
-    args=(-g "$geom" -r "$FPS" -f "$RAW")
+    if [[ -n ${OUTPUT:-} ]]; then
+        # A whole output, e.g. HEADLESS-1 of a headless compositor (see OUTPUT above).
+        args=(-o "$OUTPUT" -r "$FPS" -f "$RAW")
+        geom="output $OUTPUT"
+    else
+        geom=${GEOM:-$(slurp)}
+        args=(-g "$geom" -r "$FPS" -f "$RAW")
+    fi
     if [[ ${LOSSLESS:-0} == 1 ]]; then
         args+=(-c libx264rgb -p crf=0 -p preset=ultrafast)
     else
@@ -96,15 +110,28 @@ video)
     len=${LEN:-$(awk -v d="$(duration)" -v s="$start" 'BEGIN { print d - s }')}
     target=${TARGET:-9500000}
     width=${WIDTH:-1280}
+    abr=${ABR:-160}
     ((width < $(probe width))) || width=$(($(probe width) / 2 * 2))
-    # The bitrate that fills the target over the clip, less 2% for the container.
-    kbps=$(awk -v t="$target" -v l="$len" 'BEGIN { printf "%d", t * 8 * 0.98 / l / 1000 }')
+    # Audio: the original song at the matching time, else the take's own track, else none.
+    audio=() audio_map=(-an) audio_kbps=0
+    if [[ -n ${SONG:-} ]]; then
+        song_start=$(awk -v a="${SONG_AT:?SONG_AT is needed with SONG}" -v s="$start" 'BEGIN { printf "%.4f", a + s }')
+        audio=(-ss "$song_start" -t "$len" -i "$SONG")
+        audio_map=(-map 1:a:0 -c:a aac -b:a "${abr}k")
+        audio_kbps=$abr
+    elif [[ -n $(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$RAW") ]]; then
+        audio_map=(-map 0:a:0 -c:a aac -b:a "${abr}k")
+        audio_kbps=$abr
+    fi
+    # The video bitrate that fills the target over the clip, less the audio and 2% for the container.
+    kbps=$(awk -v t="$target" -v l="$len" -v a="$audio_kbps" 'BEGIN { printf "%d", t * 8 * 0.98 / l / 1000 - a }')
     graph="fps=30,scale=$width:-2:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p"
-    pass=(-ss "$start" -t "$len" -i "$RAW" -vf "$graph" -an
-        -c:v libx264 -preset slow -b:v "${kbps}k" -passlogfile "$SRC/x264" "${BT709[@]}")
-    echo "two-pass at ${kbps} kb/s over ${len}s, ${width} px wide"
-    ffmpeg -y -v error "${pass[@]}" -pass 1 -f null /dev/null
-    ffmpeg -y -v error "${pass[@]}" -pass 2 -movflags +faststart "$out"
+    video=(-c:v libx264 -preset slow -b:v "${kbps}k" -passlogfile "$SRC/x264" "${BT709[@]}")
+    echo "two-pass at ${kbps} kb/s video + ${audio_kbps} kb/s audio over ${len}s, ${width} px wide"
+    ffmpeg -y -v error -ss "$start" -t "$len" -i "$RAW" -map 0:v:0 -vf "$graph" -an \
+        "${video[@]}" -pass 1 -f null /dev/null
+    ffmpeg -y -v error -ss "$start" -t "$len" -i "$RAW" "${audio[@]}" -map 0:v:0 -vf "$graph" \
+        "${video[@]}" -pass 2 "${audio_map[@]}" -shortest -movflags +faststart "$out"
     rm -f "$SRC"/x264*.log "$SRC"/x264*.mbtree
     bytes=$(size "$out")
     echo "$out: $(human "$bytes") (limit $(human $ATTACHMENT_LIMIT))"
