@@ -242,6 +242,14 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
     bar_count: usize = 64,
     bar_gap: BarGap = BarGap::must(0.16),
     smooth_points: usize = 100,
+    // Smooth mode's ballistics, on linear power: the time constants with which a band rises
+    // toward a louder frame and decays toward a quieter one (220 ms falls about 20 dB/s).
+    // 0 draws every frame as measured.
+    smooth_rise: Seconds = Seconds::must(0.0),
+    smooth_fall: Seconds = Seconds::must(0.0),
+    // Smooth mode: spreads each band over one critical bandwidth (wide in the bass, narrow in
+    // the treble), so the few FFT bins under a bass band stop flickering on their own.
+    band_smoothing: bool = false,
     // Displayed frequency range. A maximum at or below the minimum means up to Nyquist.
     min_frequency: Finite = Finite::must(DISPLAY_MIN_HZ),
     max_frequency: Finite = Finite::must(0.0),

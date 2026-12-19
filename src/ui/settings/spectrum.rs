@@ -21,6 +21,8 @@ const TIME_CONSTANT_RANGE: SliderRange = SliderRange::new(0.0, 1.0, 0.005);
 const DECAY_RANGE: SliderRange = SliderRange::new(0.0, 120.0, 0.5);
 const BARS_RANGE: SliderRange = SliderRange::new(8.0, 128.0, 1.0);
 const SMOOTH_POINTS_RANGE: SliderRange = SliderRange::new(16.0, 400.0, 4.0);
+const RISE_RANGE: SliderRange = SliderRange::new(0.0, 0.25, 0.005);
+const FALL_RANGE: SliderRange = SliderRange::new(0.0, 1.5, 0.01);
 const AUTO_SPAN_RANGE: SliderRange = SliderRange::new(6.0, 60.0, 1.0);
 const LINE_WIDTH_RANGE: SliderRange = SliderRange::new(0.5, 4.0, 0.1);
 const GAP_RANGE: SliderRange = SliderRange::new(options::BarGap::MIN, options::BarGap::MAX, 0.05);
@@ -96,6 +98,9 @@ settings_messages!(pane, settings, value {
     BarCount(usize) => set(&mut settings.bar_count, value);
     BarGap(f32) => settings.bar_gap.set(value);
     SmoothPoints(usize) => set(&mut settings.smooth_points, value);
+    SmoothRise(f32) => settings.smooth_rise.set(value);
+    SmoothFall(f32) => settings.smooth_fall.set(value);
+    BandSmoothing(bool) => set(&mut settings.band_smoothing, value);
     AutoRange(bool) => set(&mut settings.auto_range, value);
     AutoRangeSpan(f32) => settings.auto_range_span_db.set(value);
     LineWidth(f32) => settings.line_width.set(value);
@@ -139,6 +144,17 @@ settings_view! {
         slider!("Line width", settings.line_width.get(), LINE_WIDTH_RANGE, LineWidth, "{:.1} px");
         pick("Averaging", AvgMode::ALL, avg_mode, Averaging);
         averaging;
+        smooth.then(|| slider!(
+            "Rise", settings.smooth_rise.get(), RISE_RANGE, SmoothRise,
+            fmt_ms(settings.smooth_rise.get(), 0)
+        ));
+        smooth.then(|| slider!(
+            "Fall", settings.smooth_fall.get(), FALL_RANGE, SmoothFall,
+            fmt_ms(settings.smooth_fall.get(), 0)
+        ));
+        smooth.then(|| toggle(
+            "Frequency smoothing", settings.band_smoothing, BandSmoothing
+        ));
         slider!("Noise floor", settings.floor_db.get(), DB_FLOOR_RANGE, FloorDb, "{:.0} dB");
         toggle("Automatic level range", settings.auto_range, AutoRange);
         settings.auto_range.then(|| slider!(

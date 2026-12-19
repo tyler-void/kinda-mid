@@ -104,6 +104,8 @@ crate::macros::default_struct! {
         // The dB span drawn from the floor (0) to the top (1): fixed, or followed by `auto_range`.
         db_range: (f32, f32) = (SpectrumSettings::default().floor_db.get(), MAX_DB),
         auto_range: AutoRange = AutoRange::default(),
+        // Smooth mode's drawn band levels, per trace, eased by `smooth_rise` / `smooth_fall`.
+        eases: [BandEase; 2] = [BandEase::default(), BandEase::default()],
         x_cache_key: (usize, u32, u32, FrequencyScale, bool) =
             (0, 0, 0, FrequencyScale::default(), false),
         x_cache: Vec<f32> = Vec::new(),
@@ -185,6 +187,7 @@ impl SpectrumState {
         }
         self.effective_range = None;
         self.auto_range = AutoRange::default();
+        self.eases = [BandEase::default(), BandEase::default()];
         self.voices = [0.0; 3];
         self.mid_detail = [0.0; MID_DETAIL];
         self.gains = [VoiceGain::default(); 3];
@@ -251,7 +254,7 @@ impl SpectrumState {
         ];
         // Smooth mode draws Easy Effects' log-spaced power bands instead of one point per bin.
         let smooth = self.settings.display_mode == SpectrumDisplayMode::Smooth;
-        let bands: [Option<Vec<(f32, f32)>>; 2] = std::array::from_fn(|slot| {
+        let mut bands: [Option<Vec<(f32, f32)>>; 2] = std::array::from_fn(|slot| {
             let trace = slots[slot].filter(|_| smooth)?;
             Some(band_levels(
                 &self.settings,
@@ -262,6 +265,17 @@ impl SpectrumState {
                 self.tilt_span,
             ))
         });
+        // Eased before the automatic range, so the scale follows the curve as drawn.
+        let ballistics = (
+            self.settings.smooth_rise.get(),
+            self.settings.smooth_fall.get(),
+        );
+        for (ease, bands) in self.eases.iter_mut().zip(&mut bands) {
+            match bands {
+                Some(bands) => ease.apply(bands, snap.elapsed, ballistics, snap.floor_db),
+                None => *ease = BandEase::default(),
+            }
+        }
         self.db_range = self.level_range(snap, slots, &bands, (min_f, max_f));
         let trace = slots
             .iter()
@@ -987,14 +1001,21 @@ fn band_levels(
             n => (centers[n - 1] * centers[n]).sqrt(),
         }
     };
+    let mut powers: Vec<f64> = (0..count)
+        .map(|n| {
+            let (low, high) = (edge(n), edge(n + 1));
+            let width_bins = f64::from((high - low) / bin_width);
+            (integral_to(high) - integral_to(low)) * (1.0 / width_bins).max(1.0)
+        })
+        .collect();
+    if settings.band_smoothing {
+        smooth_across_frequency(&centers, &mut powers);
+    }
     let tilt = settings.tilt_db.get();
     centers
         .iter()
-        .enumerate()
-        .map(|(n, &center)| {
-            let (low, high) = (edge(n), edge(n + 1));
-            let width_bins = f64::from((high - low) / bin_width);
-            let band = (integral_to(high) - integral_to(low)) * (1.0 / width_bins).max(1.0);
+        .zip(powers)
+        .map(|(&center, band)| {
             let level = if band > 0.0 {
                 10.0 * band.log10() as f32 + tilt * tilt_octaves(tilt_span, center)
             } else {
@@ -1003,6 +1024,97 @@ fn band_levels(
             (center, level)
         })
         .collect()
+}
+
+/// Smooth mode's ballistics. Without averaging every audio hop draws a fresh FFT, and a band's
+/// level swings by several dB from one hop to the next, so the curve flickers. Each band's drawn
+/// power instead rises toward a louder frame with the `rise` time constant and decays toward a
+/// quieter one with `fall`. On linear power an exponential decay is a steady fall in dB,
+/// 4.34 dB per `fall` (about 20 dB/s at 220 ms), as in Easy Effects, SPAN and foobar's analyzer.
+/// Both zero draws every frame as measured, as before.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct BandEase {
+    // Each band's drawn power (linear); 0 once it has settled into silence.
+    levels: Vec<f64>,
+    // The first and last band centres, so a changed band layout starts afresh.
+    span: (f32, f32),
+}
+
+impl BandEase {
+    fn apply(
+        &mut self,
+        bands: &mut [(f32, f32)],
+        dt: f32,
+        (rise, fall): (f32, f32),
+        capture_floor: f32,
+    ) {
+        let span = match (bands.first(), bands.last()) {
+            (Some(&(first, _)), Some(&(last, _))) => (first, last),
+            _ => (0.0, 0.0),
+        };
+        let power = |db: f32| {
+            if db.is_finite() && db > capture_floor {
+                10f64.powf(f64::from(db) / 10.0)
+            } else {
+                0.0
+            }
+        };
+        if (rise <= 0.0 && fall <= 0.0) || self.levels.len() != bands.len() || self.span != span {
+            self.levels.clear();
+            if rise > 0.0 || fall > 0.0 {
+                self.levels.extend(bands.iter().map(|&(_, db)| power(db)));
+                self.span = span;
+            }
+            return;
+        }
+        let dt = dt.max(0.0);
+        let floor = 10f64.powf(f64::from(capture_floor) / 10.0);
+        for (shown, band) in self.levels.iter_mut().zip(bands) {
+            let wanted = power(band.1);
+            let time_constant = if wanted > *shown { rise } else { fall };
+            *shown += (wanted - *shown) * f64::from(smoothing_weight(dt, time_constant));
+            if *shown > floor {
+                band.1 = (10.0 * shown.log10()) as f32;
+            } else {
+                // At the floor the band shows as measured, so silence draws as silent again.
+                *shown = wanted;
+            }
+        }
+    }
+}
+
+/// The ear's critical bandwidth at `frequency`, in octaves (Glasberg and Moore's ERB,
+/// 24.7 (4.37 f/kHz + 1) Hz): about an octave at 50 Hz, a third at 200 Hz, a sixth above
+/// 1 kHz. Capped at one octave, as below 40 Hz the ERB outgrows the band itself.
+fn erb_octaves(frequency: f32) -> f32 {
+    let erb = 24.7 * (4.37 * frequency / 1000.0 + 1.0);
+    let low = (frequency - erb * 0.5).max(frequency * 0.5);
+    ((frequency + erb * 0.5) / low).log2().min(1.0)
+}
+
+/// Spreads each band's power over its neighbours with a Gaussian one ERB wide (full width at
+/// half maximum), so the few FFT bins under each bass band stop flickering on their own while
+/// the treble keeps its detail, like REW's psychoacoustic smoothing.
+fn smooth_across_frequency(centers: &[f32], powers: &mut [f64]) {
+    let octaves: Vec<f32> = centers.iter().map(|&c| c.max(1.0).log2()).collect();
+    let source = powers.to_vec();
+    for (n, power) in powers.iter_mut().enumerate() {
+        let fwhm = erb_octaves(centers[n]).max(1e-3);
+        let reach = fwhm * 1.2;
+        let (mut sum, mut weights) = (0.0, 0.0);
+        for (m, &level) in source.iter().enumerate() {
+            let d = (octaves[m] - octaves[n]).abs();
+            if d > reach {
+                continue;
+            }
+            let w = f64::from((-4.0 * std::f32::consts::LN_2 * (d / fwhm).powi(2)).exp());
+            sum += w * level;
+            weights += w;
+        }
+        if weights > 0.0 {
+            *power = sum / weights;
+        }
+    }
 }
 
 /// Smooth-mode points from `band_levels`, in display order like the per-bin points.
@@ -1787,6 +1899,89 @@ mod tests {
     }
 
     // Bins 0..=n at a 10 Hz spacing, every one at `db`.
+    #[test]
+    fn band_ease_rises_quickly_and_falls_at_a_steady_rate_in_db() {
+        let floor = -120.0;
+        let frame = |db: f32| vec![(100.0, db), (1000.0, db)];
+        let dt = 1.0 / 60.0;
+        let step = |ease: &mut BandEase, db: f32| {
+            let mut bands = frame(db);
+            ease.apply(&mut bands, dt, (0.03, 0.22), floor);
+            bands[0].1
+        };
+
+        // Off: every frame drawn as measured.
+        let mut ease = BandEase::default();
+        for db in [-40.0, -10.0, -60.0] {
+            let mut bands = frame(db);
+            ease.apply(&mut bands, dt, (0.0, 0.0), floor);
+            assert_eq!(bands, frame(db));
+        }
+
+        let mut ease = BandEase::default();
+        assert_eq!(
+            step(&mut ease, -40.0),
+            -40.0,
+            "the first frame shows as measured"
+        );
+        // A 20 dB jump up is all but there after 0.1 s.
+        let up = (0..6).map(|_| step(&mut ease, -20.0)).last().unwrap();
+        assert!(up > -20.5, "rise reached {up} dB");
+        // Into silence it falls about 20 dB/s, the same in every stretch of the fall.
+        let first = (0..60)
+            .map(|_| step(&mut ease, f32::NEG_INFINITY))
+            .last()
+            .unwrap();
+        let second = (0..60)
+            .map(|_| step(&mut ease, f32::NEG_INFINITY))
+            .last()
+            .unwrap();
+        for (drop, from) in [(up - first, "first"), (first - second, "second")] {
+            assert!((18.0..22.0).contains(&drop), "{from} second fell {drop} dB");
+        }
+        // It ends at the floor and is drawn as silent, so the meter can go quiet.
+        let last = (0..600)
+            .map(|_| step(&mut ease, f32::NEG_INFINITY))
+            .last()
+            .unwrap();
+        assert_eq!(last, f32::NEG_INFINITY);
+    }
+
+    #[test]
+    fn frequency_smoothing_spreads_the_bass_more_than_the_treble() {
+        assert!(
+            (erb_octaves(50.0) - 0.85).abs() < 0.1,
+            "{}",
+            erb_octaves(50.0)
+        );
+        assert!(
+            (erb_octaves(200.0) - 0.33).abs() < 0.05,
+            "{}",
+            erb_octaves(200.0)
+        );
+        assert!(erb_octaves(5_000.0) < 0.2);
+        assert_eq!(erb_octaves(10.0), 1.0);
+        // One loud band among quiet ones, at 60 Hz and at 6 kHz (100 bands, 20 Hz-20 kHz).
+        let centers: Vec<f32> = (0..100)
+            .map(|n| 20.0 * 1000f32.powf(n as f32 / 99.0))
+            .collect();
+        let spread = |at: usize| {
+            let mut powers = vec![1e-6; 100];
+            powers[at] = 1.0;
+            smooth_across_frequency(&centers, &mut powers);
+            powers.iter().filter(|&&p| p > 0.05).count()
+        };
+        let (bass, treble) = (spread(16), spread(85));
+        assert!(
+            bass > treble + 2,
+            "bass spread over {bass} bands, treble over {treble}"
+        );
+        // Flat power stays flat.
+        let mut flat = vec![0.25; 100];
+        smooth_across_frequency(&centers, &mut flat);
+        assert!(flat.iter().all(|&p| (p - 0.25).abs() < 1e-9));
+    }
+
     fn flat_bins(n: usize, db: f32) -> (Vec<f32>, Vec<f32>) {
         ((0..=n).map(|k| k as f32 * 10.0).collect(), vec![db; n + 1])
     }
