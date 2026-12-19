@@ -5,12 +5,14 @@
 //! - bass: the lights (or the lava lamp's wax) swell;
 //! - mids: a mouth drawn in ridgelines that speaks: the voice's first formant opens the jaw, the
 //!   second against the first spreads or rounds the lips, and the fine mid detail ripples it;
-//! - treble: the surfaces catch light, as glints on the wax (or the lights) and a sheen on its rim.
+//! - treble: the surfaces catch light, as glints on the wax (or the lights) and a sheen on its rim;
+//!   or, with soft sparks (PannedSparks), as soft discs where the treble sits left or right.
 
 use crate::util::color::color_to_rgba;
 use crate::visuals::envelopes::{RELEASE_S, follow};
 use crate::visuals::registry::VisualContent;
 use crate::visuals::render::common::{RenderPipelineSpec, create_render_pipeline};
+use crate::visuals::sparks::{Sparks, Surfaces};
 use iced::advanced::widget::Widget;
 use iced::{Color, Element, Rectangle};
 use std::cell::RefCell;
@@ -97,6 +99,9 @@ pub struct HaloState {
     targets: [f32; MID_DETAIL],
     // How open the jaw is (0..1) and how spread the lips are (-1 round .. 1 wide).
     mouth: [Spring; 2],
+    // The last frame's step (s), and the treble's soft sparks when they replace the glints.
+    dt: f32,
+    sparks: Sparks,
 }
 
 impl Default for HaloState {
@@ -111,6 +116,8 @@ impl Default for HaloState {
                 mouth: true,
                 ..Spring::default()
             }; 2],
+            dt: 0.0,
+            sparks: Sparks::default(),
         }
     }
 }
@@ -142,6 +149,7 @@ impl HaloState {
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32())
             .min(0.25);
         self.last = Some(now);
+        self.dt = dt;
         for ((energy, voice), release) in self.energy.iter_mut().zip(voices).zip(RELEASE_S) {
             *energy = follow(*energy, voice.clamp(0.0, 1.0), dt, release);
         }
@@ -176,19 +184,23 @@ struct Halo<'a> {
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
     lava: bool,
+    soft_sparks: bool,
 }
 
 /// The backdrop, sized to fill; `spectrum` drives the bass pulse when it is shown, and `lava`
-/// draws the lights as merging metaballs instead of soft glows.
+/// draws the lights as merging metaballs instead of soft glows. `soft_sparks` draws the treble
+/// as soft sparks placed by its pan instead of 0.1's glints.
 pub(crate) fn halo<'a, M: 'a>(
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
     lava: bool,
+    soft_sparks: bool,
 ) -> Element<'a, M> {
     Element::new(Halo {
         state,
         spectrum,
         lava,
+        soft_sparks,
     })
 }
 
@@ -199,18 +211,36 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
 
     crate::macros::widget_method!(draw this; _, renderer, _, _, layout, _, _ => {
         use iced_wgpu::primitive::Renderer as _;
-        let (voices, detail) = match this.spectrum {
+        let (voices, detail, treble_pan) = match this.spectrum {
             Some(VisualContent::Spectrum(state)) => {
                 let state = state.borrow();
-                (state.voices(), state.mid_detail())
+                (state.voices(), state.mid_detail(), state.treble_pan())
             }
-            _ => ([0.0; 3], [0.0; MID_DETAIL]),
+            _ => ([0.0; 3], [0.0; MID_DETAIL], 0.0),
         };
         let now = Instant::now();
-        let frame = this.state.borrow_mut().advance(now, voices, detail);
         let bounds = layout.bounds();
         let lava = this.lava;
-        renderer.draw_primitive(bounds, HaloParams { bounds, frame, lava });
+        let mut state = this.state.borrow_mut();
+        let frame = state.advance(now, voices, detail);
+        let sparks = if this.soft_sparks {
+            let surfaces = Surfaces {
+                size: [bounds.width, bounds.height],
+                time: frame.time,
+                energy: frame.energy[0],
+                lava,
+                light_alpha: LIGHTS.map(|(_, alpha)| alpha),
+                brightness: BRIGHTNESS,
+            };
+            let dt = state.dt;
+            state.sparks.step(dt, &surfaces, frame.energy[2], treble_pan);
+            state.sparks.instances(frame.energy[2], bounds.height)
+        } else {
+            state.sparks = Sparks::default();
+            Vec::new()
+        };
+        let soft_sparks = this.soft_sparks;
+        renderer.draw_primitive(bounds, HaloParams { bounds, frame, lava, soft_sparks, sparks });
     });
 }
 
@@ -219,6 +249,9 @@ pub struct HaloParams {
     bounds: Rectangle,
     frame: Frame,
     lava: bool,
+    // PannedSparks: the glints off, and the sparks to draw (centre, alpha, width; logical px).
+    soft_sparks: bool,
+    sparks: Vec<[f32; 4]>,
 }
 
 #[repr(C)]
@@ -242,7 +275,12 @@ impl HaloParams {
                 let [r, g, b, _] = color_to_rgba(color);
                 [r, g, b, alpha]
             }),
-            motion: [self.frame.time, self.frame.energy[0], BRIGHTNESS, 0.0],
+            motion: [
+                self.frame.time,
+                self.frame.energy[0],
+                BRIGHTNESS,
+                if self.soft_sparks { 1.0 } else { 0.0 },
+            ],
             size: [
                 self.bounds.width * scale,
                 self.bounds.height * scale,
@@ -263,6 +301,131 @@ pub struct HaloPipeline {
     pipeline: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    sparks: SparkPipeline,
+}
+
+/// The soft sparks' pass: instanced Gaussian discs added over the backdrop.
+struct SparkPipeline {
+    pipeline: wgpu::RenderPipeline,
+    view: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    instances: wgpu::Buffer,
+    capacity: usize,
+    count: u32,
+}
+
+const SPARK_INSTANCE: u64 = size_of::<[f32; 4]>() as u64;
+
+impl SparkPipeline {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        const LABEL: &str = "Halo sparks";
+        let shader = device.create_shader_module(wgpu::include_wgsl!("render/shaders/sparks.wgsl"));
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(LABEL),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let view = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(LABEL),
+            size: size_of::<[f32; 4]>() as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(LABEL),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: view.as_entire_binding(),
+            }],
+        });
+        // Added to what is under it, as light: the prototype's "lighter" compositing.
+        let add = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let pipeline = create_render_pipeline(
+            device,
+            format,
+            RenderPipelineSpec {
+                label: LABEL,
+                shader: &shader,
+                vertex_entry: "vs_main",
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                fragment_entry: "fs_main",
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: SPARK_INSTANCE,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4],
+                }],
+                bind_group_layouts: &[&layout],
+                blend: Some(wgpu::BlendState {
+                    color: add,
+                    alpha: add,
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            },
+        );
+        let capacity = 1024;
+        Self {
+            pipeline,
+            view,
+            bind_group,
+            instances: Self::instance_buffer(device, capacity),
+            capacity,
+            count: 0,
+        }
+    }
+
+    fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Halo spark instances"),
+            size: capacity as u64 * SPARK_INSTANCE,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        sparks: &[[f32; 4]],
+        view: [f32; 4],
+    ) {
+        if sparks.len() > self.capacity {
+            self.capacity = sparks.len().next_power_of_two();
+            self.instances = Self::instance_buffer(device, self.capacity);
+        }
+        self.count = sparks.len() as u32;
+        if !sparks.is_empty() {
+            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(sparks));
+            queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&view));
+        }
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_vertex_buffer(
+            0,
+            self.instances
+                .slice(..u64::from(self.count) * SPARK_INSTANCE),
+        );
+        pass.draw(0..4, 0..self.count);
+    }
 }
 
 impl iced_wgpu::primitive::Pipeline for HaloPipeline {
@@ -315,6 +478,7 @@ impl iced_wgpu::primitive::Pipeline for HaloPipeline {
             pipeline,
             uniforms,
             bind_group,
+            sparks: SparkPipeline::new(device, format),
         }
     }
 }
@@ -325,19 +489,32 @@ impl iced_wgpu::primitive::Primitive for HaloParams {
     fn prepare(
         &self,
         pipeline: &mut Self::Pipeline,
-        _device: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         _bounds: &Rectangle,
         viewport: &iced::advanced::graphics::Viewport,
     ) {
-        let uniforms = self.uniforms(viewport.scale_factor());
+        let scale = viewport.scale_factor();
+        let uniforms = self.uniforms(scale);
         queue.write_buffer(&pipeline.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        pipeline.sparks.prepare(
+            device,
+            queue,
+            &self.sparks,
+            [
+                self.bounds.width * scale,
+                self.bounds.height * scale,
+                scale,
+                0.0,
+            ],
+        );
     }
 
     fn draw(&self, pipeline: &Self::Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
         pass.set_pipeline(&pipeline.pipeline);
         pass.set_bind_group(0, &pipeline.bind_group, &[]);
         pass.draw(0..4, 0..1);
+        pipeline.sparks.draw(pass);
         true
     }
 }
@@ -465,6 +642,7 @@ mod tests {
     fn halo_shader_parses_and_validates() {
         crate::visuals::render::common::shader_module(include_str!("render/shaders/halo.wgsl"));
         crate::visuals::render::common::shader_module(include_str!("render/shaders/grain.wgsl"));
+        crate::visuals::render::common::shader_module(include_str!("render/shaders/sparks.wgsl"));
     }
 
     #[test]

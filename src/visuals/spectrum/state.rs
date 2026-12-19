@@ -82,6 +82,8 @@ crate::macros::default_struct! {
         // The share of the widget's height the plot fills; below its floor the curve may keep
         // falling (the stacked layout lets it sink behind the row beneath).
         plot_fraction: f32 = 1.0,
+        // Where the bass, mids and treble sit between the speakers, from the latest snapshot.
+        stereo: crate::visuals::stereo_bands::Placement = Default::default(),
         // Bass, mid and treble levels for the backdrop, 0..1 on the displayed level scale.
         voices: [f32; 3] = [0.0; 3],
         // The mids in fine detail for the backdrop's strings, low to high, 0..1 like `voices`.
@@ -134,6 +136,11 @@ impl SpectrumState {
     /// (4-16 kHz) are on the displayed scale: 0 when silent, 1 at the top of the display.
     pub(in crate::visuals) fn voices(&self) -> [f32; 3] {
         self.voices
+    }
+
+    /// Where the treble sits between the speakers: -1 hard left .. 1 hard right.
+    pub(in crate::visuals) fn treble_pan(&self) -> f32 {
+        self.stereo.pan[2]
     }
 
     /// The mids (250 Hz-4 kHz) at `MID_DETAIL` log-spaced points, low to high, on the same scale.
@@ -362,6 +369,7 @@ impl SpectrumState {
             .and_then(|trace| self.build_peak(snap, &snap.traces[trace], min_f, max_f));
         self.effective_range = Some((min_f, max_f));
         self.fade_peak(peak, snap.elapsed);
+        self.stereo = snap.stereo;
         self.geometry.invalidate();
     }
 

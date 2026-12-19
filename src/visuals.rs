@@ -87,6 +87,8 @@ pub mod loudness {
 }
 
 pub(crate) mod envelopes;
+pub(crate) mod sparks;
+pub(crate) mod stereo_bands;
 
 pub mod oscilloscope {
     pub mod bands;

@@ -79,7 +79,7 @@ impl PendingWrite {
 pub mod settings {
     pub use super::palette::PaletteSettings;
     pub use super::schema::{
-        Backdrop, BarAlignment, BarHeight, MainWindowSettings, SpectrumShare, UiSettings,
+        Backdrop, BarAlignment, BarHeight, MainWindowSettings, Sparks, SpectrumShare, UiSettings,
         VisualFrameRate, WindowLayout, clamp_bar_height,
     };
     pub use super::store::{SettingsHandle, Snapshot};
