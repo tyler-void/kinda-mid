@@ -155,10 +155,12 @@ mod tests {
     fn the_keyline_goes_under_a_live_trace_and_not_under_a_ghost() {
         let bounds = Rectangle::new(Point::new(0.0, 0.0), Size::new(1150.0, 560.0));
         let trace = |keyline| Trace {
-            samples: (0..2400).map(|i| (i as f32 * 0.05).sin() * 0.6).collect(),
-            color: [1.0, 0.8, 0.9, 0.7],
-            kind: TraceKind::Wave,
             keyline,
+            ..Trace::classic(
+                (0..2400).map(|i| (i as f32 * 0.05).sin() * 0.6).collect(),
+                [1.0, 0.8, 0.9, 0.7],
+                TraceKind::Wave,
+            )
         };
         let count = |keyline: Option<f32>, live: bool| {
             let params = OscilloscopeParams {
