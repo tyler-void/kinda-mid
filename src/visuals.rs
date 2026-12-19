@@ -91,6 +91,7 @@ pub mod oscilloscope {
     pub mod processor;
     pub mod render;
     pub mod state;
+    pub mod styles;
 }
 
 pub mod spectrogram {
@@ -120,6 +121,9 @@ pub mod waveform {
 pub mod options {
     use crate::dsp::SampleRate;
 
+    // The oscilloscope's style (docs/design/desk-deltas.md): 0.1's classic trace, the calm
+    // body line over a flashing ghost (CalmScope), or the bands side by side (BandScope).
+    crate::macros::choice_enum!(#[derive(Default)] pub enum ScopeStyle { #[default] Classic => "Classic", Calm => "Calm", Segments => "Segments" });
     crate::macros::choice_enum!(#[derive(Default)] pub enum BandLayout {
         #[default] Stacked => "Stacked lanes",
         Overlaid => "Overlaid",
