@@ -168,8 +168,21 @@ impl VisualsPage {
     /// the top 56%), the stereometer's band at the bottom, the scope across the bottom 40%.
     fn open_floor_view(&self) -> Element<'_, VisualsMessage> {
         let find = |kind| self.panes.iter().find(|slot| slot.kind() == kind);
+        // The spectrum spans the window, as the stacked layout's top does; its plot (and floor)
+        // sit in the top 56% through its overflow.
+        let spectrum: Element<'_, VisualsMessage> = match find(VisualKind::Spectrum) {
+            Some(slot) => container(
+                mouse_area(container(visual_area(&slot.content)).width(Length::Fill))
+                    .on_enter(VisualsMessage::PaneHovered(Some(slot.kind())))
+                    .on_exit(VisualsMessage::PaneHovered(None)),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+            None => Space::new().into(),
+        };
         stack![
-            open_layer(find(VisualKind::Spectrum), 1, 1),
+            spectrum,
             open_layer(
                 find(VisualKind::Stereometer),
                 OPEN_STEREO_RADIUS,
