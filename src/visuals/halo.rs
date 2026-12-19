@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The Halo backdrop behind the main window's visuals, drawn as one full-window quad under a
-//! fixed grain. Each part of the music moves its own layer, always the same way: the layer
+//! The Halo backdrop behind the main window's visuals, drawn as one full-window quad, and the
+//! film grain over them (`grain`), drawn last so it lies over every layer. Each part of the music moves its own layer, always the same way: the layer
 //! drifts on its own clock and the music only changes how big, bright or bent it is.
 //! - bass: the lights (or the lava lamp's wax) swell;
 //! - mids: a mouth drawn in ridgelines that speaks: the voice's first formant opens the jaw, the
 //!   second against the first spreads or rounds the lips, and the fine mid detail ripples it;
-//! - treble: the surfaces catch light, as sparkle in the grain and a sheen on the wax.
+//! - treble: the surfaces catch light, as glints on the wax (or the lights) and a sheen on its rim.
 
 use crate::util::color::color_to_rgba;
 use crate::visuals::registry::VisualContent;
@@ -249,7 +249,7 @@ impl HaloParams {
                 let [r, g, b, _] = color_to_rgba(color);
                 [r, g, b, alpha]
             }),
-            motion: [self.frame.time, self.frame.energy[0], BRIGHTNESS, GRAIN],
+            motion: [self.frame.time, self.frame.energy[0], BRIGHTNESS, 0.0],
             size: [
                 self.bounds.width * scale,
                 self.bounds.height * scale,
@@ -337,7 +337,121 @@ impl iced_wgpu::primitive::Primitive for HaloParams {
         _bounds: &Rectangle,
         viewport: &iced::advanced::graphics::Viewport,
     ) {
-        let uniforms = self.uniforms(viewport.scale_factor() as f32);
+        let uniforms = self.uniforms(viewport.scale_factor());
+        queue.write_buffer(&pipeline.uniforms, 0, bytemuck::bytes_of(&uniforms));
+    }
+
+    fn draw(&self, pipeline: &Self::Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        pass.set_pipeline(&pipeline.pipeline);
+        pass.set_bind_group(0, &pipeline.bind_group, &[]);
+        pass.draw(0..4, 0..1);
+        true
+    }
+}
+
+/// The film grain over the whole window, drawn after every visual (the last layer of the stack),
+/// so the specks lie over the curves and labels as over the backdrop. It only draws: with no
+/// mouse interaction it never takes the cursor from the visuals beneath.
+pub(crate) fn grain<'a, M: 'a>() -> Element<'a, M> {
+    Element::new(Grain)
+}
+
+struct Grain;
+
+impl<M> Widget<M, iced::Theme, iced::Renderer> for Grain {
+    crate::macros::widget_method!(layout
+        iced::Size::new(iced::Length::Fill, iced::Length::Fill)
+    );
+
+    crate::macros::widget_method!(draw _this; _, renderer, _, _, layout, _, _ => {
+        use iced_wgpu::primitive::Renderer as _;
+        renderer.draw_primitive(layout.bounds(), GrainParams);
+    });
+}
+
+#[derive(Debug, Clone)]
+pub struct GrainParams;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GrainUniforms {
+    params: [f32; 4],
+}
+
+pub struct GrainPipeline {
+    pipeline: wgpu::RenderPipeline,
+    uniforms: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
+impl iced_wgpu::primitive::Pipeline for GrainPipeline {
+    fn new(device: &wgpu::Device, _: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        const LABEL: &str = "Film grain";
+        let shader = device.create_shader_module(wgpu::include_wgsl!("render/shaders/grain.wgsl"));
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(LABEL),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(LABEL),
+            size: size_of::<GrainUniforms>() as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(LABEL),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
+        });
+        let pipeline = create_render_pipeline(
+            device,
+            format,
+            RenderPipelineSpec {
+                label: LABEL,
+                shader: &shader,
+                vertex_entry: "vs_main",
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                fragment_entry: "fs_main",
+                buffers: &[],
+                bind_group_layouts: &[&layout],
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            },
+        );
+        Self {
+            pipeline,
+            uniforms,
+            bind_group,
+        }
+    }
+}
+
+impl iced_wgpu::primitive::Primitive for GrainParams {
+    type Pipeline = GrainPipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Self::Pipeline,
+        _device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _bounds: &Rectangle,
+        _viewport: &iced::advanced::graphics::Viewport,
+    ) {
+        let uniforms = GrainUniforms {
+            params: [GRAIN, 0.0, 0.0, 0.0],
+        };
         queue.write_buffer(&pipeline.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
@@ -357,6 +471,7 @@ mod tests {
     #[test]
     fn halo_shader_parses_and_validates() {
         crate::visuals::render::common::shader_module(include_str!("render/shaders/halo.wgsl"));
+        crate::visuals::render::common::shader_module(include_str!("render/shaders/grain.wgsl"));
     }
 
     #[test]

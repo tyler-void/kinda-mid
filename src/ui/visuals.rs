@@ -4,7 +4,7 @@
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{SettingsHandle, WidthBasis};
 use crate::ui::widgets::pane_grid::{self, Content as PaneContent, Pane};
-use crate::visuals::halo::{HaloState, halo};
+use crate::visuals::halo::{HaloState, grain, halo};
 use crate::visuals::registry::{VisualContent, VisualManager, VisualSlot};
 use iced::widget::{MouseArea, Space, column, container, mouse_area, stack, text};
 use iced::{Element, Length};
@@ -107,7 +107,8 @@ impl VisualsPage {
             .iter()
             .find(|slot| slot.kind() == VisualKind::Spectrum)
             .map(|slot| &slot.content);
-        stack![halo(state, spectrum, self.lava), visuals].into()
+        // The grain goes last, over every layer, as grain on a print does.
+        stack![halo(state, spectrum, self.lava), visuals, grain()].into()
     }
 
     /// Turns the lit backdrop on (`Some(lava)`) or off; it keeps its clock while it stays on.

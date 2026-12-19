@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Halo backdrop: five soft lights drifting over a deep ground, under a fixed grain.
+// The Halo backdrop: five soft lights drifting over a deep ground. The film grain is drawn
+// over every layer by grain.wgsl; only the treble's glints live here, on the lit surfaces.
 // Light paths follow the owner's daily-drip Halo (radius in % of the longer side, start and
 // drift in % of the width and height, scale reached at the far end of the drift, period in s).
 
@@ -7,7 +8,7 @@ struct Halo {
     ground: vec4<f32>,
     // rgb and peak alpha of each light
     lights: array<vec4<f32>, 5>,
-    // time (s), bass energy (0..1), brightness (0..1), grain strength (0..1)
+    // time (s), bass energy (0..1), brightness (0..1), unused
     motion: vec4<f32>,
     // width, height of the drawn area in physical pixels; z = 1 for the lava lamp
     size: vec4<f32>,
@@ -47,7 +48,8 @@ const BLOBS = array<array<f32, 6>, 7>(
 // which an isolated blob crosses at 0.54 R. Two blobs neck and merge once closer than 1.41 R.
 const SURFACE: f32 = 0.5;
 const REACH: f32 = 1.85; // 1 / 0.54: an isolated blob shows the table's radius
-const WAX: f32 = 0.5;
+// The wax's opacity: a quiet ground the curves read over, with crust showing between blobs.
+const WAX: f32 = 0.38;
 // How much a full bass level swells the wax: blobs grow into each other on the kick.
 const LAVA_GROWTH: f32 = 0.55;
 
@@ -60,9 +62,13 @@ const MOUTH_WIDTH: f32 = 0.66;
 const PERSPECTIVE: f32 = 1.35;
 // How far the lips rise, as a share of the height.
 const LIP_HEIGHT: f32 = 0.085;
-const RIDGE_ALPHA: f32 = 0.07;
-const LIP_ALPHA: f32 = 0.3;
-// The treble only lights surfaces: a few grain specks catch it, and the wax gets a sheen.
+// Soft, thick, faint strokes (a Gaussian profile this share of the height wide, about 1.3 px
+// at 1440), so the mouth reads as a texture under the spectrum's crisp line, never a rival.
+const STROKE: f32 = 0.0009;
+const RIDGE_ALPHA: f32 = 0.045;
+const LIP_ALPHA: f32 = 0.16;
+// The treble only lights surfaces: a few specks on the wax (or the lights) catch it for a
+// moment, and the wax's rim gets a sheen. Never on the bare ground.
 const SPARKLE_SHARE: f32 = 0.015;
 const SPARKLE_ALPHA: f32 = 0.35;
 
@@ -85,6 +91,10 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> VertexOutput {
     output.uv = corner;
     return output;
 }
+
+// How much lit surface (wax body, or the lights' glow) is under this pixel, 0..1: where the
+// treble's glints may show. Set by `lava` or `lights`.
+var<private> surface: f32 = 0.0;
 
 fn hash(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
@@ -109,13 +119,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     color += mouth_lines(p, size);
 
-    // Fixed white specks, like the page's grain: pixel-locked so it never crawls. With treble, a
-    // few of them catch the light for a moment, like dust in a sunbeam.
+    // With treble, a few specks on the lit surfaces catch the light for a moment, like dust in a
+    // sunbeam; the bare ground between them stays still.
     let pixel = floor(input.position.xy);
-    let speck = clamp(hash(pixel) * 1.8 - 0.75, 0.0, 1.0);
     let treble = clamp(halo.voices.y, 0.0, 1.0);
     let glint = step(1.0 - SPARKLE_SHARE * treble, hash(pixel * 0.731 + floor(time * 9.0)));
-    color = mix(color, vec3<f32>(1.0), speck * halo.motion.w + glint * SPARKLE_ALPHA * treble);
+    color = mix(color, vec3<f32>(1.0), glint * SPARKLE_ALPHA * treble * surface);
     return vec4<f32>(color, 1.0);
 }
 
@@ -173,7 +182,8 @@ fn lip_height(u: f32, r: f32) -> f32 {
 fn mouth_lines(p: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
     let lip_px = LIP_HEIGHT * size.y;
     // Only rows whose curve can reach this pixel matter; farther-front rows stay below it.
-    let first = u32(floor(row_at(p.y - 2.0, size)));
+    let sigma = max(STROKE * size.y, 0.8);
+    let first = u32(floor(row_at(p.y - 3.0 * sigma, size)));
     let last = min(u32(ceil(row_at(p.y + lip_px * 1.7, size))), MOUTH_ROWS - 1u);
     var horizon = 1e9;
     var color = vec3<f32>(0.0);
@@ -192,10 +202,11 @@ fn mouth_lines(p: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
         let height = lips + ripple;
         let curve = row_y(f32(row), size) - height * lip_px * (0.75 + 0.25 * depth);
         if (p.y < horizon - 0.5) {
-            let line = 1.0 - clamp(abs(p.y - curve) - 0.5, 0.0, 1.0);
+            let offset = (p.y - curve) / sigma;
+            let line = exp(-0.5 * offset * offset);
             let lip = clamp(height, 0.0, 1.0);
-            let warm = mix(halo.lights[1].rgb, halo.lights[0].rgb, 0.35);
-            let tint = mix(halo.contours[0].rgb, warm, lip);
+            // Muted ink on the plain rows, lavender on the lips: a cool voice under the pink line.
+            let tint = mix(halo.contours[0].rgb, halo.contours[1].rgb, lip);
             color += tint * line * (RIDGE_ALPHA + LIP_ALPHA * lip) * edge;
         }
         horizon = min(horizon, curve);
@@ -213,7 +224,9 @@ fn lights(p: vec2<f32>, size: vec2<f32>, vmax: f32, time: f32, energy: f32, brig
         let radius = path[0] * vmax * (1.0 + (path[5] - 1.0) * k) * (1.0 + BASS_GROWTH * energy);
         let falloff = clamp(1.0 - distance(p, center) / max(radius, 1.0), 0.0, 1.0);
         let light = halo.lights[i];
-        color = mix(color, light.rgb, clamp(light.a * falloff * brightness, 0.0, 1.0));
+        let cover = clamp(light.a * falloff * brightness, 0.0, 1.0);
+        color = mix(color, light.rgb, cover);
+        surface = max(surface, smoothstep(0.05, 0.25, cover));
     }
     return color;
 }
@@ -248,6 +261,7 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     let body = smoothstep(SURFACE - edge, SURFACE + edge, field);
     let rim = body * (1.0 - smoothstep(SURFACE, SURFACE + 0.18, field));
     let glow = clamp(field / SURFACE, 0.0, 1.0);
+    surface = body;
     var color = halo.ground.rgb;
     // Half as opaque as a Halo light's centre (its light's alpha x brightness): the wax is a
     // background the curves read over.
