@@ -4,14 +4,15 @@
 use iced::{Point, Rectangle};
 use std::sync::Arc;
 
+use super::afterglow::{self, Afterglow};
 use crate::util::color::{lerp_rgba, ramp_segment, rgba_scale_alpha};
 use crate::util::lerp;
 use crate::visuals::options::SpectrumDisplayMode;
 use crate::visuals::palettes::spectrum::DEFAULT_POSITIONS;
 use crate::visuals::render::common::{
-    ClipTransform, GeometryFingerprint, GeometryScratch, QuarterTurn, SdfInstance,
+    ClipTransform, GeometryFingerprint, GeometryScratch, QuarterTurn, SdfInstance, SdfPipeline,
     baseline_segment_instance, decimate_line, extend_aa_line_list, gradient_quad_instance,
-    line_point_budget, pack_f32_pair, quad_instance, sdf_primitive, turn_instances,
+    line_point_budget, pack_f32_pair, quad_instance, turn_instances,
 };
 
 pub(super) const RAMP_SIZE: usize = DEFAULT_POSITIONS.len();
@@ -40,6 +41,8 @@ pub struct SpectrumParams {
     pub line_width: f32,
     // The plot's share of the height; the curve may sink below it into the rest.
     pub plot_fraction: f32,
+    // Draws the line's afterglow under it (line modes only).
+    pub afterglow: bool,
 }
 
 impl SpectrumParams {
@@ -55,14 +58,20 @@ impl SpectrumParams {
         ]
     }
 
-    fn build_vertices(&self, scratch: &mut GeometryScratch) {
-        let bounds = self.turn.frame(self.bounds);
-        let clip = ClipTransform::from_bounds(bounds);
-        // Levels map onto the plot; anything below its floor lands in the space under it.
-        let bounds = Rectangle {
-            height: bounds.height * self.plot_fraction,
-            ..bounds
+    // The unturned frame and the plot inside it: levels map onto the plot, and anything below
+    // its floor lands in the space under it.
+    fn frame_and_plot(&self) -> (Rectangle, Rectangle) {
+        let frame = self.turn.frame(self.bounds);
+        let plot = Rectangle {
+            height: frame.height * self.plot_fraction,
+            ..frame
         };
+        (frame, plot)
+    }
+
+    fn build_vertices(&self, scratch: &mut GeometryScratch) {
+        let (frame, bounds) = self.frame_and_plot();
+        let clip = ClipTransform::from_bounds(frame);
 
         match self.display_mode {
             SpectrumDisplayMode::Line => self.build_lines(scratch, clip, bounds, false),
@@ -87,21 +96,20 @@ impl SpectrumParams {
             ..
         } = scratch;
         let baseline = normalized_to_cartesian(bounds, [0.0, 0.0]).1;
-        let project = |out: &mut Vec<(f32, f32)>, normalized: &[[f32; 2]]| {
-            if smooth {
-                let curve = spline(normalized);
-                out.extend(curve.iter().map(|&p| normalized_to_cartesian(bounds, p)));
-            } else {
-                out.extend(
-                    normalized
-                        .iter()
-                        .map(|&p| normalized_to_cartesian(bounds, p)),
-                );
-            }
-            decimate_line(out, pixel_budget);
-        };
-        project(points, &self.normalized_points);
-        project(points2, &self.secondary_points);
+        project_line(
+            points,
+            &self.normalized_points,
+            bounds,
+            smooth,
+            pixel_budget,
+        );
+        project_line(
+            points2,
+            &self.secondary_points,
+            bounds,
+            smooth,
+            pixel_budget,
+        );
 
         let ramp =
             |point: (f32, f32)| self.ramp_color((baseline - point.1) / (baseline - bounds.y));
@@ -187,6 +195,28 @@ impl SpectrumParams {
     }
 }
 
+/// Appends the trace through `normalized` points, mapped onto `bounds` and decimated to
+/// `budget` points; `smooth` threads a spline through them.
+fn project_line(
+    out: &mut Vec<(f32, f32)>,
+    normalized: &[[f32; 2]],
+    bounds: Rectangle,
+    smooth: bool,
+    budget: usize,
+) {
+    if smooth {
+        let curve = spline(normalized);
+        out.extend(curve.iter().map(|&p| normalized_to_cartesian(bounds, p)));
+    } else {
+        out.extend(
+            normalized
+                .iter()
+                .map(|&p| normalized_to_cartesian(bounds, p)),
+        );
+    }
+    decimate_line(out, budget);
+}
+
 pub(super) fn normalized_to_cartesian(b: Rectangle, [x, y]: [f32; 2]) -> (f32, f32) {
     (b.x + b.width * x, b.y + (b.height + FLOOR_DROP) * (1.0 - y))
 }
@@ -263,12 +293,109 @@ pub(super) fn interpolate(
     lerp(y0, y1, (x - x0) / (x1 - x0).max(1e-6))
 }
 
-sdf_primitive!(
-    SpectrumParams,
-    "Spectrum",
-    |self| self.geometry.id,
-    Some(self.geometry_fingerprint())
-);
+/// The spectrum's SDF geometry and, once a spectrum shows its afterglow, the afterglow's
+/// passes and buffers.
+pub struct SpectrumPipeline {
+    sdf: SdfPipeline,
+    afterglow: Option<Afterglow>,
+    format: wgpu::TextureFormat,
+    line: Vec<(f32, f32)>,
+}
+
+impl iced_wgpu::primitive::Pipeline for SpectrumPipeline {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        Self {
+            sdf: <SdfPipeline as iced_wgpu::primitive::Pipeline>::new(device, queue, format),
+            afterglow: None,
+            format,
+            line: Vec::new(),
+        }
+    }
+
+    fn trim(&mut self) {
+        iced_wgpu::primitive::Pipeline::trim(&mut self.sdf);
+        if let Some(afterglow) = &mut self.afterglow {
+            afterglow.trim();
+        }
+    }
+}
+
+impl iced_wgpu::primitive::Primitive for SpectrumParams {
+    type Pipeline = SpectrumPipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Self::Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _bounds: &Rectangle,
+        viewport: &iced::advanced::graphics::Viewport,
+    ) {
+        let key = self.geometry.id;
+        let fingerprint = Some(self.geometry_fingerprint());
+        pipeline
+            .sdf
+            .prepare_layer(device, queue, "Spectrum", key, fingerprint, |scratch| {
+                self.build_vertices(scratch);
+            });
+        if !self.afterglow {
+            return;
+        }
+        let format = pipeline.format;
+        let glow = pipeline
+            .afterglow
+            .get_or_insert_with(|| Afterglow::new(device, format));
+        let (frame, plot) = self.frame_and_plot();
+        let scale = viewport.scale_factor();
+        // Two points per texel column of the third-resolution buffer.
+        let budget = line_point_budget(frame.width * scale / 3.0);
+        let smooth = self.display_mode == SpectrumDisplayMode::Smooth;
+        pipeline.line.clear();
+        project_line(
+            &mut pipeline.line,
+            &self.normalized_points,
+            plot,
+            smooth,
+            budget,
+        );
+        let line = afterglow::Line {
+            bounds: self.bounds,
+            frame,
+            plot,
+            points: &pipeline.line,
+            turn: self.turn,
+            scale,
+        };
+        glow.prepare(device, queue, key, &line);
+    }
+
+    fn draw(&self, pipeline: &Self::Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        // The afterglow needs passes of its own before the frame's, so it draws in `render`.
+        if self.afterglow
+            && let Some(glow) = &pipeline.afterglow
+            && glow.has(self.geometry.id)
+        {
+            return false;
+        }
+        pipeline.sdf.draw_layers(pass, &[self.geometry.id]);
+        true
+    }
+
+    fn render(
+        &self,
+        pipeline: &Self::Pipeline,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        clip_bounds: &Rectangle<u32>,
+    ) {
+        let Some(glow) = &pipeline.afterglow else {
+            return;
+        };
+        glow.render(encoder, target, clip_bounds, self.geometry.id, |pass| {
+            pipeline.sdf.draw_layers(pass, &[self.geometry.id]);
+        });
+    }
+}
 
 #[cfg(test)]
 mod tests {
