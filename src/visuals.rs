@@ -86,6 +86,8 @@ pub mod loudness {
     pub mod state;
 }
 
+pub(crate) mod envelopes;
+
 pub mod oscilloscope {
     pub mod bands;
     pub mod processor;
