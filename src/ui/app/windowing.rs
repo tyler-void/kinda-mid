@@ -318,6 +318,7 @@ impl UiApp {
             WindowLayout::Stacked if !self.main_window.is_bar() => {
                 Arrangement::Stacked(settings.main_window.spectrum_share.get() as u16)
             }
+            WindowLayout::Open if !self.main_window.is_bar() => Arrangement::Open,
             _ => Arrangement::Row,
         }
     }

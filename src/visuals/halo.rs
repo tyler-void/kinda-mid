@@ -16,6 +16,12 @@ use iced::{Color, Element, Rectangle};
 use std::cell::RefCell;
 use std::time::Instant;
 
+/// Where the mouth sits: top and bottom row (share of the height), width and centre (share of
+/// the width). 0.1 spans the window; the open floor puts it under 300 Hz-3 kHz on the
+/// spectrum's own axis, its lips just under the line (docs/design/desk-deltas.md, Layout).
+const MOUTH_STACKED: [f32; 4] = [0.16, 0.94, 0.66, 0.5];
+const MOUTH_OPEN: [f32; 4] = [0.24, 0.74, 0.40, 0.56];
+
 /// Catppuccin Mocha's crust: the ground under the lights.
 pub const GROUND: Color = Color::from_rgb8(0x11, 0x11, 0x1B);
 /// Peach, pink, their bridge, mauve and a small teal spark, with each light's peak alpha.
@@ -196,19 +202,23 @@ struct Halo<'a> {
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
     lava: bool,
+    open_floor: bool,
 }
 
 /// The backdrop, sized to fill; `spectrum` drives the bass pulse when it is shown, and `lava`
-/// draws the lights as merging metaballs instead of soft glows.
+/// draws the lights as merging metaballs instead of soft glows. `open_floor` places the mouth
+/// for the open-floor layout.
 pub(crate) fn halo<'a, M: 'a>(
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
     lava: bool,
+    open_floor: bool,
 ) -> Element<'a, M> {
     Element::new(Halo {
         state,
         spectrum,
         lava,
+        open_floor,
     })
 }
 
@@ -233,7 +243,8 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
         };
         let bounds = layout.bounds();
         let lava = this.lava;
-        renderer.draw_primitive(bounds, HaloParams { bounds, frame, lava });
+        let mouth = if this.open_floor { MOUTH_OPEN } else { MOUTH_STACKED };
+        renderer.draw_primitive(bounds, HaloParams { bounds, frame, lava, mouth });
     });
 }
 
@@ -242,6 +253,7 @@ pub struct HaloParams {
     bounds: Rectangle,
     frame: Frame,
     lava: bool,
+    mouth: [f32; 4],
 }
 
 #[repr(C)]
@@ -255,6 +267,7 @@ struct Uniforms {
     contours: [[f32; 4]; 4],
     strings: [[f32; 4]; MID_DETAIL / 4],
     mouth: [f32; 4],
+    mouth_geometry: [f32; 4],
 }
 
 impl HaloParams {
@@ -278,6 +291,7 @@ impl HaloParams {
                 std::array::from_fn(|j| self.frame.strings[i * 4 + j])
             }),
             mouth: [self.frame.mouth[0], self.frame.mouth[1], 0.0, 0.0],
+            mouth_geometry: self.mouth,
         }
     }
 }
@@ -491,8 +505,9 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_shader_layout() {
-        // ground + 5 lights + motion + size + voices + 4 colours + 32 detail blocks + mouth.
-        assert_eq!(size_of::<Uniforms>(), (14 + MID_DETAIL / 4) * 16);
+        // ground + 5 lights + motion + size + voices + 4 colours + 32 detail blocks + mouth
+        // + the mouth's placement.
+        assert_eq!(size_of::<Uniforms>(), (15 + MID_DETAIL / 4) * 16);
     }
 
     #[test]

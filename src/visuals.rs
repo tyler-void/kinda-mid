@@ -140,7 +140,7 @@ pub mod options {
     });
     crate::macros::choice_enum!(#[derive(Default)] pub enum StereometerScale { Linear => "Linear", #[default] #[serde(alias = "exponential")] Scaled => "Scaled" });
     crate::macros::choice_enum!(#[derive(Default)] pub enum CorrelationMeterMode { Off => "Off", SingleBand => "Single Band", #[default] MultiBand => "Multi Band" });
-    crate::macros::choice_enum!(#[derive(Default)] pub enum CorrelationMeterSide { Left => "Left", #[default] Right => "Right" });
+    crate::macros::choice_enum!(#[derive(Default)] pub enum CorrelationMeterSide { Left => "Left", #[default] Right => "Right", Arc => "Arc" });
     crate::macros::choice_enum!(#[derive(Default)] pub enum PianoRollOverlay { #[default] Off => "Off", Right => "Right", Left => "Left" });
 
     crate::macros::choice_enum!(pub enum MeterMode {

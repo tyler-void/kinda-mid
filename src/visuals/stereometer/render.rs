@@ -327,7 +327,11 @@ impl StereometerParams {
     }
 
     pub(super) fn meter_layout(&self) -> (Rectangle, Option<Rectangle>) {
-        let has_meter = self.correlation_meter != CorrelationMeterMode::Off && self.field.is_none();
+        // The arc (open floor) and the field's rim are drawn on the vector's own rim: neither
+        // takes room beside it.
+        let has_meter = self.correlation_meter != CorrelationMeterMode::Off
+            && self.field.is_none()
+            && self.correlation_meter_side != CorrelationMeterSide::Arc;
         let left = self.correlation_meter_side == CorrelationMeterSide::Left;
         let scale = match self.correlation_meter {
             CorrelationMeterMode::SingleBand => 0.5,
@@ -485,6 +489,42 @@ impl StereometerParams {
         ))
     }
 
+    /// The correlation as the tint of the vector's outer arc (docs/design/desk-deltas.md,
+    /// Layout): toward the in-phase colour as L and R agree, toward the out-of-phase colour as
+    /// they cancel, its alpha 0.10 + 0.22 x |correlation|, 1.2 px.
+    fn add_correlation_arc(
+        &self,
+        out: &mut Vec<SdfInstance>,
+        projection: Projection,
+        clip: ClipTransform,
+    ) {
+        const SEGMENTS: usize = 96;
+        let correlation = self.trails[FULL_BAND]
+            .first()
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(-1.0, 1.0);
+        let base = if correlation >= 0.0 {
+            self.palette[slot::CORR_POSITIVE]
+        } else {
+            self.palette[slot::CORR_NEGATIVE]
+        };
+        let color = [base[0], base[1], base[2], 0.10 + 0.22 * correlation.abs()];
+        // The upper half circle for a unipolar vector, the whole circle otherwise.
+        let sweep = if projection.unipolar {
+            std::f32::consts::PI
+        } else {
+            std::f32::consts::TAU
+        };
+        let point = |i: usize| {
+            let angle = sweep * i as f32 / SEGMENTS as f32;
+            projection.to_screen((angle.cos(), -angle.sin()))
+        };
+        out.extend(
+            (0..SEGMENTS).map(|i| line_instance(point(i), point(i + 1), color, color, 1.2, clip)),
+        );
+    }
+
     fn add_correlation_vertices(
         &self,
         out: &mut Vec<SdfInstance>,
@@ -590,6 +630,13 @@ sdf_primitive!(
                 self.add_correlation_vertices(
                     &mut scratch.instances, &mut scratch.scalars, meter, clip,
                 );
+            }
+            // With the field on, its rim is the meter, so no second arc.
+            if self.correlation_meter_side == CorrelationMeterSide::Arc
+                && self.correlation_meter != CorrelationMeterMode::Off
+                && self.field.is_none()
+            {
+                self.add_correlation_arc(&mut scratch.instances, projection, clip);
             }
         },
     }
