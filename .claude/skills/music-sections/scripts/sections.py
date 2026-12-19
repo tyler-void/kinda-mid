@@ -134,7 +134,7 @@ def boundaries(nov, edges, min_windows):
     cands = [i for i in range(1, n) if nov[i] >= thresh and nov[i] == nov[max(0, i - min_windows) : i + min_windows + 1].max()]
     picked = []
     for i in sorted(cands, key=lambda i: -nov[i]):
-        if all(abs(i - j) >= min_windows for j in picked) and i >= min_windows // 2 and n - i >= min_windows // 2:
+        if all(abs(i - j) >= min_windows for j in picked) and i >= min_windows and n - i >= min_windows:
             picked.append(i)
     return sorted(picked)
 
