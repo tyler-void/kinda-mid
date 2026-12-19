@@ -91,8 +91,11 @@ impl Spring {
 }
 
 pub struct HaloState {
-    start: Instant,
+    // The wall clock of the last frame drawn, for `tick`.
     last: Option<Instant>,
+    // Seconds the backdrop has drifted: every frame's full dt, stalls included, so the drift keeps
+    // wall time across a hidden window or a suspend.
+    time: f32,
     // Bass, mid and treble envelopes, 0..1.
     energy: [f32; 3],
     strings: [Spring; MID_DETAIL],
@@ -104,8 +107,8 @@ pub struct HaloState {
 impl Default for HaloState {
     fn default() -> Self {
         Self {
-            start: Instant::now(),
             last: None,
+            time: 0.0,
             energy: [0.0; 3],
             strings: [Spring::default(); MID_DETAIL],
             targets: [0.0; MID_DETAIL],
@@ -137,13 +140,22 @@ fn formant(detail: &[f32; MID_DETAIL], band: (f32, f32)) -> f32 {
 }
 
 impl HaloState {
-    // Moves each band's envelope toward its level (0..1) and the strings after the mids.
-    fn advance(&mut self, now: Instant, voices: [f32; 3], detail: [f32; MID_DETAIL]) -> Frame {
+    /// Wall-clock seconds since the last frame drawn; 0 for the first.
+    fn tick(&mut self, now: Instant) -> f32 {
         let dt = self
             .last
-            .map_or(0.0, |last| now.duration_since(last).as_secs_f32())
-            .min(0.25);
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f32());
         self.last = Some(now);
+        dt
+    }
+
+    /// One frame, `dt` seconds after the last: the drift clock takes all of it; the envelopes and
+    /// springs at most 0.25 s, so the first frame after a stall is one long step, not a jump.
+    /// Moves each band's envelope toward its level (0..1) and the strings after the mids. Takes
+    /// time as a number, so it runs as well on a synthetic clock (offline analysis, tests).
+    fn advance(&mut self, dt: f32, voices: [f32; 3], detail: [f32; MID_DETAIL]) -> Frame {
+        self.time += dt.max(0.0);
+        let dt = dt.clamp(0.0, 0.25);
         for ((energy, voice), release) in self.energy.iter_mut().zip(voices).zip(RELEASE_S) {
             *energy = follow(*energy, voice.clamp(0.0, 1.0), dt, release);
         }
@@ -166,7 +178,7 @@ impl HaloState {
             spring.step(target, MOUTH_HZ, dt);
         }
         Frame {
-            time: now.duration_since(self.start).as_secs_f32(),
+            time: self.time,
             energy: self.energy,
             strings: self.strings.map(|string| string.bend),
             mouth: self.mouth.map(|spring| spring.bend),
@@ -213,8 +225,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
             }
             _ => ([0.0; 3], [0.0; MID_DETAIL]),
         };
-        let now = Instant::now();
-        let frame = this.state.borrow_mut().advance(now, voices, detail);
+        let frame = {
+            let mut state = this.state.borrow_mut();
+            let dt = state.tick(Instant::now());
+            state.advance(dt, voices, detail)
+        };
         let bounds = layout.bounds();
         let lava = this.lava;
         renderer.draw_primitive(bounds, HaloParams { bounds, frame, lava });
@@ -466,7 +481,6 @@ impl iced_wgpu::primitive::Primitive for GrainParams {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn halo_shader_parses_and_validates() {
@@ -481,26 +495,45 @@ mod tests {
     }
 
     #[test]
+    fn the_drift_clock_keeps_wall_time_while_envelopes_take_capped_steps() {
+        let mut state = HaloState::default();
+        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
+        state.advance(1.0 / 60.0, [0.0; 3], [0.0; MID_DETAIL]);
+        // A 30 s stall (a hidden window): the drift moves on the full 30 s ...
+        let frame = state.advance(30.0, [1.0; 3], [0.0; MID_DETAIL]);
+        assert!(
+            (frame.time - (30.0 + 1.0 / 60.0)).abs() < 1e-3,
+            "{}",
+            frame.time
+        );
+        // ... the envelopes one 0.25 s step: exactly what 0.25 s would have done.
+        let mut capped = HaloState::default();
+        capped.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
+        capped.advance(1.0 / 60.0, [0.0; 3], [0.0; MID_DETAIL]);
+        assert_eq!(
+            frame.energy,
+            capped.advance(0.25, [1.0; 3], [0.0; MID_DETAIL]).energy
+        );
+        // tick: wall-clock seconds since the last frame, 0 for the first.
+        let mut ticking = HaloState::default();
+        let t0 = Instant::now();
+        assert_eq!(ticking.tick(t0), 0.0);
+        let dt = ticking.tick(t0 + std::time::Duration::from_millis(40));
+        assert!((dt - 0.04).abs() < 1e-6, "{dt}");
+    }
+
+    #[test]
     fn bass_envelope_rises_fast_and_falls_slowly() {
         let mut state = HaloState::default();
-        let t0 = Instant::now();
-        state.advance(t0, [0.0; 3], [0.0; MID_DETAIL]);
+        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
         let [up, ..] = state
-            .advance(
-                t0 + Duration::from_millis(50),
-                [1.0, 0.0, 0.0],
-                [0.0; MID_DETAIL],
-            )
+            .advance(0.05, [1.0, 0.0, 0.0], [0.0; MID_DETAIL])
             .energy;
         assert!(up > 0.6, "{up}");
-        let [down, ..] = state
-            .advance(t0 + Duration::from_millis(100), [0.0; 3], [0.0; MID_DETAIL])
-            .energy;
+        let [down, ..] = state.advance(0.05, [0.0; 3], [0.0; MID_DETAIL]).energy;
         assert!(down > 0.5 * up, "{down} vs {up}");
         // A stalled frame is capped, so the first frame after a pause cannot jump.
-        let [after_pause, ..] = state
-            .advance(t0 + Duration::from_secs(30), [1.0; 3], [0.0; MID_DETAIL])
-            .energy;
+        let [after_pause, ..] = state.advance(30.0, [1.0; 3], [0.0; MID_DETAIL]).energy;
         assert!(after_pause < 1.0);
     }
 
@@ -519,12 +552,8 @@ mod tests {
         };
         let settle = |detail: [f32; MID_DETAIL]| {
             let mut state = HaloState::default();
-            let mut now = Instant::now();
             (0..90)
-                .map(|_| {
-                    now += Duration::from_millis(16);
-                    state.advance(now, [0.0; 3], detail).mouth
-                })
+                .map(|_| state.advance(0.016, [0.0; 3], detail).mouth)
                 .last()
                 .unwrap()
         };
@@ -539,11 +568,9 @@ mod tests {
     #[test]
     fn strings_leap_with_their_slice_and_spring_back_straight() {
         let mut state = HaloState::default();
-        let mut now = Instant::now();
-        state.advance(now, [0.0; 3], [0.0; MID_DETAIL]);
-        let mut frame = |state: &mut HaloState, detail: [f32; MID_DETAIL]| {
-            now += Duration::from_millis(16);
-            state.advance(now, [0.0; 3], detail).strings
+        state.advance(0.0, [0.0; 3], [0.0; MID_DETAIL]);
+        let frame = |state: &mut HaloState, detail: [f32; MID_DETAIL]| {
+            state.advance(0.016, [0.0; 3], detail).strings
         };
         // Only the lowest string's slice sounds: it leaps (overshooting), the others stay still.
         let mut detail = [0.0; MID_DETAIL];
