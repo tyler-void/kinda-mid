@@ -94,8 +94,30 @@ impl Target {
 struct Session {
     _stream: cpal::Stream,
     target: Target,
+    /// The endpoint actually opened, so a default target can tell when Windows moves the default.
+    device: Option<Arc<str>>,
     sample_rate: SampleRate,
     failed: Arc<AtomicBool>,
+}
+
+/// Whether a running session must be dropped and reopened: its target changed, or it follows the
+/// default output and Windows' default is now another endpoint. cpal does not report a default
+/// switch as a stream error; the old endpoint just goes on delivering (usually silence). A named
+/// target ignores the default, and a session whose endpoint had no name is kept, since it could
+/// never match and would reopen on every refresh.
+fn must_reopen(
+    opened: &Target,
+    device: Option<&str>,
+    target: &Target,
+    default: Option<&str>,
+) -> bool {
+    if opened != target {
+        return true;
+    }
+    match (target, device, default) {
+        (Target::Default, Some(device), Some(default)) => !device.eq_ignore_ascii_case(default),
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -166,10 +188,14 @@ fn run(
             unpoison(writer.lock()).disconnect();
             retry_at.get_or_insert(now);
         }
-        if session
-            .as_ref()
-            .is_some_and(|session| session.target != target)
-        {
+        if session.as_ref().is_some_and(|session| {
+            must_reopen(
+                &session.target,
+                session.device.as_deref(),
+                &target,
+                endpoints.default.as_deref(),
+            )
+        }) {
             session = None;
             retry_at = Some(now);
             retry_delay = RETRY_MIN;
@@ -236,7 +262,8 @@ fn open(
         }),
     }
     .ok_or("no such output device")?;
-    let name = device_name(&device).unwrap_or_else(|| "output".into());
+    let opened = device_name(&device);
+    let name = opened.clone().unwrap_or_else(|| "output".into());
     let supported = device.default_output_config()?;
     let device_channels = usize::from(supported.channels());
     let channels = device_channels.min(MAX_AUDIO_CHANNELS);
@@ -302,6 +329,7 @@ fn open(
     Ok(Session {
         _stream: stream,
         target: target.clone(),
+        device: opened,
         sample_rate,
         failed,
     })
@@ -412,6 +440,43 @@ mod tests {
             Target::of(&named(CaptureMode::Device, Some("Speakers"))),
             Target::Named("Speakers".into())
         );
+    }
+
+    #[test]
+    fn a_default_session_reopens_only_when_the_default_moves() {
+        let default = Target::Default;
+        let named = Target::Named("Speakers".into());
+        // Applications mode, Windows switched speakers -> headphones: reopen on the new default.
+        assert!(must_reopen(
+            &default,
+            Some("Speakers"),
+            &default,
+            Some("Headphones")
+        ));
+        // Same default (any case): keep the stream.
+        assert!(!must_reopen(
+            &default,
+            Some("Speakers"),
+            &default,
+            Some("speakers")
+        ));
+        // A chosen device ignores the default moving.
+        assert!(!must_reopen(
+            &named,
+            Some("Speakers"),
+            &named,
+            Some("Headphones")
+        ));
+        // No default listed right now, or an endpoint with no name: keep (no reopen loop).
+        assert!(!must_reopen(&default, Some("Speakers"), &default, None));
+        assert!(!must_reopen(&default, None, &default, Some("Headphones")));
+        // A changed target always reopens.
+        assert!(must_reopen(
+            &default,
+            Some("Speakers"),
+            &named,
+            Some("Speakers")
+        ));
     }
 
     #[test]
