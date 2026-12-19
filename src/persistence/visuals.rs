@@ -8,9 +8,10 @@ use crate::util::audio::{
     Channel, DISPLAY_MIN_HZ, FftSize, FrequencyScale, NegativeDb, Seconds, WindowKind,
 };
 use crate::visuals::options::{
-    BarGap, CorrelationMeterMode, CorrelationMeterSide, DotRadius, EighthTurns, MeterMode,
-    PeakLabelMode, PianoRollOverlay, ScrollSpeed, SpectrumDisplayMode, SpectrumWeightingMode,
-    StereometerMode, StereometerScale, WaveformColorMode, WaveformHistoryMode,
+    BandLayout, BarGap, CorrelationMeterMode, CorrelationMeterSide, DotRadius, EighthTurns,
+    MeterMode, PeakLabelMode, PianoRollOverlay, ScrollSpeed, SpectrumDisplayMode,
+    SpectrumWeightingMode, StereometerMode, StereometerScale, WaveformColorMode,
+    WaveformHistoryMode,
 };
 use crate::visuals::{
     oscilloscope::processor::{OscilloscopeConfig, TriggerMode},
@@ -199,9 +200,15 @@ macro_rules! visual_settings {
 visual_settings!(OscilloscopeSettings from OscilloscopeConfig {
     segment_duration: Finite, trigger_mode: TriggerMode, trigger_source: Channel,
     channel_1: Channel, channel_2: Channel,
+    bands: bool, crossover_low: Finite, crossover_high: Finite,
+    bass_window: Seconds, mid_window: Seconds, band_gain: bool,
 } extra {
     persistence_time_constant: Seconds = Seconds::must(0.0),
     stacked: bool = false,
+    // 3-band mode's lanes: stacked bass/mid/treble, or overlaid translucent traces.
+    band_layout: BandLayout = BandLayout::default(),
+    // Phosphor: how long earlier bass and mid traces glow on under the current one; 0 is off.
+    phosphor: Seconds = Seconds::must(0.1),
     // The trace's stroke in logical pixels.
     line_width: Finite = Finite::must(1.0),
 });

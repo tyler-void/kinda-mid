@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Maika Namuo
 
+use super::bands::{BandFrame, BandProcessor, BandSettings};
 use crate::dsp::{AudioBlock, SampleRate};
-use crate::util::audio::{Channel, MAX_DSP_BUFFER_LEN, RealFftPair, mean_f32, smoothing_weight};
+use crate::util::audio::{
+    Channel, MAX_DSP_BUFFER_LEN, RealFftPair, Seconds, mean_f32, smoothing_weight,
+};
 use crate::util::{Finite, lerp};
 use crate::visuals::Configurable;
 use rustfft::num_complex::Complex;
@@ -45,6 +48,27 @@ crate::macros::default_struct! {
         pub trigger_source: Channel = Channel::None,
         pub channel_1: Channel = Channel::Mid,
         pub channel_2: Channel = Channel::None,
+        // 3-band mode: channel 1 split at the two crossovers (Hz) into bass and mid waveforms,
+        // each with its own window, and a treble envelope. Off keeps OpenMeters' oscilloscope.
+        pub bands: bool = false,
+        pub crossover_low: Finite = Finite::must(200.0),
+        pub crossover_high: Finite = Finite::must(4000.0),
+        pub bass_window: Seconds = Seconds::must(0.08),
+        pub mid_window: Seconds = Seconds::must(0.015),
+        pub band_gain: bool = true,
+    }
+}
+
+impl OscilloscopeConfig {
+    fn band_settings(&self) -> BandSettings {
+        BandSettings {
+            sample_rate: self.sample_rate.hz(),
+            crossover_low: self.crossover_low.get(),
+            crossover_high: self.crossover_high.get(),
+            bass_window: self.bass_window.get(),
+            mid_window: self.mid_window.get(),
+            auto_gain: self.band_gain,
+        }
     }
 }
 
@@ -55,14 +79,14 @@ enum Miss {
 }
 
 #[derive(Default)]
-struct PeriodEstimator {
+pub(in crate::visuals::oscilloscope) struct PeriodEstimator {
     periodicity: Vec<f32>,
     energy_prefix: Vec<f64>,
     fft: Option<RealFftPair>,
 }
 
 impl PeriodEstimator {
-    const MIN_HZ: f32 = 20.0;
+    pub(in crate::visuals::oscilloscope) const MIN_HZ: f32 = 20.0;
     const MAX_HZ: f32 = 8000.0;
     const MIN_SIGNAL_PEAK: f32 = 0.001;
     const MIN_PERIODICITY: f32 = 0.5;
@@ -252,14 +276,14 @@ fn sample_linear_zero(data: &[f32], pos: f32) -> f32 {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Capture {
+pub(in crate::visuals::oscilloscope) struct Capture {
     span: f32,
     start: usize,
     frac_offset: f32,
 }
 
 #[derive(Default)]
-struct StableTrigger {
+pub(in crate::visuals::oscilloscope) struct StableTrigger {
     estimator: PeriodEstimator,
     period: Option<f32>,
     missed_seconds: f32,
@@ -286,7 +310,12 @@ impl StableTrigger {
         self.reference.clear();
     }
 
-    fn capture(
+    /// The period (in samples) the trigger is locked to, if any.
+    pub(in crate::visuals::oscilloscope) fn locked_period(&self) -> Option<f32> {
+        self.period
+    }
+
+    pub(in crate::visuals::oscilloscope) fn capture(
         &mut self,
         trace: &[f32],
         sample_rate: f32,
@@ -550,6 +579,8 @@ pub struct OscilloscopeSnapshot {
     pub slots: [usize; TRACE_COUNT],
     pub samples: Arc<[f32]>,
     pub samples_per_channel: usize,
+    /// In 3-band mode, the three lanes instead of the traces above.
+    pub bands: Option<BandFrame>,
 }
 
 // Index of the separate trigger source buffer and of the linked trigger.
@@ -562,6 +593,7 @@ pub struct OscilloscopeProcessor {
     samples: Vec<f32>,
     buffers: [VecDeque<f32>; TRACE_COUNT + 1],
     triggers: [StableTrigger; TRACE_COUNT + 1],
+    bands: Option<BandProcessor>,
 }
 
 impl OscilloscopeProcessor {
@@ -581,6 +613,9 @@ impl OscilloscopeProcessor {
     pub fn process_block(&mut self, block: &AudioBlock<'_>) -> Option<OscilloscopeSnapshot> {
         self.set_config_field(|config| &mut config.sample_rate, block.sample_rate);
 
+        if self.config.bands {
+            return self.process_bands(block);
+        }
         let trace_channels = [self.config.channel_1, self.config.channel_2];
         if trace_channels == [Channel::None; TRACE_COUNT] {
             return None;
@@ -661,6 +696,36 @@ impl OscilloscopeProcessor {
         self.epoch = self.epoch.wrapping_add(1);
         self.buffers.iter_mut().for_each(VecDeque::clear);
         self.triggers.iter_mut().for_each(StableTrigger::unlock);
+        if let Some(bands) = &mut self.bands {
+            bands.reset();
+        }
+    }
+
+    // 3-band mode: channel 1 through the crossovers; channel 2 and the trigger source are unused.
+    fn process_bands(&mut self, block: &AudioBlock<'_>) -> Option<OscilloscopeSnapshot> {
+        let channel = self.config.channel_1;
+        if channel == Channel::None {
+            return None;
+        }
+        let settings = self.config.band_settings();
+        if self
+            .bands
+            .as_ref()
+            .is_none_or(|bands| bands.settings() != settings)
+        {
+            self.bands = Some(BandProcessor::new(settings));
+        }
+        let elapsed = block.duration();
+        let frame = self
+            .bands
+            .as_mut()?
+            .process(block.projected_frames(channel), elapsed)?;
+        Some(OscilloscopeSnapshot {
+            elapsed,
+            epoch: self.epoch,
+            bands: Some(frame),
+            ..OscilloscopeSnapshot::default()
+        })
     }
 
     fn emit_snapshot(
@@ -697,6 +762,7 @@ impl OscilloscopeProcessor {
             slots,
             samples: Arc::from(self.samples.as_slice()),
             samples_per_channel,
+            bands: None,
         })
     }
 }
@@ -718,7 +784,11 @@ impl Configurable for OscilloscopeProcessor {
     }
 }
 
-fn stable_history_frames(max_period: usize, cycles: usize, sample_rate: f32) -> (usize, usize) {
+pub(in crate::visuals::oscilloscope) fn stable_history_frames(
+    max_period: usize,
+    cycles: usize,
+    sample_rate: f32,
+) -> (usize, usize) {
     let max_period_f = max_period as f32;
     let max_kernel = trigger_kernel_len(max_period_f, sample_rate);
     let max_search = (max_period_f * StableTrigger::SEARCH_PERIODS).ceil() as usize;
@@ -751,7 +821,12 @@ fn zero_crossing_capture(samples: &[f32], frames: usize, search_range: usize) ->
     }
 }
 
-fn downsample_trace(output: &mut Vec<f32>, data: &[f32], capture: Capture, target: usize) {
+pub(in crate::visuals::oscilloscope) fn downsample_trace(
+    output: &mut Vec<f32>,
+    data: &[f32],
+    capture: Capture,
+    target: usize,
+) {
     let data = &data[capture.start..];
     let last = (data.len() - 1) as f32;
     let start_offset = capture.frac_offset.clamp(0.0, last);

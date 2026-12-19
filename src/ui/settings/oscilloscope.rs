@@ -5,6 +5,7 @@ use super::{fmt_ms, set, settings_messages, settings_pane, settings_view};
 use crate::persistence::settings::OscilloscopeSettings;
 use crate::ui::widgets::{SliderRange, pick, toggle};
 use crate::util::audio::Channel;
+use crate::visuals::options::BandLayout;
 use crate::visuals::oscilloscope::processor::{DEFAULT_STABLE_CYCLES, TriggerMode};
 use std::fmt;
 
@@ -22,6 +23,11 @@ const DURATION_RANGE: SliderRange = SliderRange::new(0.005, 0.1, 0.001);
 const PERSISTENCE_RANGE: SliderRange = SliderRange::new(0.0, 1.0, 0.01);
 const LINE_WIDTH_RANGE: SliderRange = SliderRange::new(0.5, 4.0, 0.1);
 const CYCLES_RANGE: SliderRange = SliderRange::new(1.0, 4.0, 1.0);
+const LOW_CROSSOVER_RANGE: SliderRange = SliderRange::new(60.0, 800.0, 10.0);
+const HIGH_CROSSOVER_RANGE: SliderRange = SliderRange::new(1000.0, 10000.0, 100.0);
+const BASS_WINDOW_RANGE: SliderRange = SliderRange::new(0.02, 0.25, 0.005);
+const MID_WINDOW_RANGE: SliderRange = SliderRange::new(0.003, 0.06, 0.001);
+const PHOSPHOR_RANGE: SliderRange = SliderRange::new(0.0, 0.5, 0.01);
 
 #[derive(Clone, Copy, PartialEq)]
 struct TriggerSourceChoice(Channel);
@@ -57,6 +63,14 @@ settings_messages!(pane, settings, value {
     Channel1(Channel) => set(&mut settings.channel_1, value);
     Channel2(Channel) => set(&mut settings.channel_2, value);
     Stacked(bool) => set(&mut settings.stacked, value);
+    Bands(bool) => set(&mut settings.bands, value);
+    Layout(BandLayout) => set(&mut settings.band_layout, value);
+    CrossoverLow(f32) => settings.crossover_low.set(value);
+    CrossoverHigh(f32) => settings.crossover_high.set(value);
+    BassWindow(f32) => settings.bass_window.set(value);
+    MidWindow(f32) => settings.mid_window.set(value);
+    BandGain(bool) => set(&mut settings.band_gain, value);
+    Phosphor(f32) => settings.phosphor.set(value);
 });
 
 settings_view! {
@@ -92,6 +106,31 @@ settings_view! {
         pick("Channel 2", Channel::ALL, settings.channel_2, Channel2);
     );
     "Trigger" => trigger;
+    "Bands" => form!(
+        toggle("3-band (channel 1)", settings.bands, Bands);
+        settings.bands.then(|| pick("Layout", BandLayout::ALL, settings.band_layout, Layout));
+        settings.bands.then(|| slider!(
+            "Bass / mid", settings.crossover_low.get(), LOW_CROSSOVER_RANGE, CrossoverLow,
+            "{:.0} Hz"
+        ));
+        settings.bands.then(|| slider!(
+            "Mid / treble", settings.crossover_high.get(), HIGH_CROSSOVER_RANGE, CrossoverHigh,
+            "{:.0} Hz"
+        ));
+        settings.bands.then(|| slider!(
+            "Bass window", settings.bass_window.get(), BASS_WINDOW_RANGE, BassWindow,
+            fmt_ms(settings.bass_window.get(), 0)
+        ));
+        settings.bands.then(|| slider!(
+            "Mid window", settings.mid_window.get(), MID_WINDOW_RANGE, MidWindow,
+            fmt_ms(settings.mid_window.get(), 0)
+        ));
+        settings.bands.then(|| toggle("Automatic gain", settings.band_gain, BandGain));
+        settings.bands.then(|| slider!(
+            "Phosphor", settings.phosphor.get(), PHOSPHOR_RANGE, Phosphor,
+            fmt_ms(settings.phosphor.get(), 0)
+        ));
+    );
     "Display" => form!(
         toggle("Stacked", settings.stacked, Stacked);
         slider!("Line width", settings.line_width.get(), LINE_WIDTH_RANGE, LineWidth, "{:.1} px");

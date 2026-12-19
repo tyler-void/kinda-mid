@@ -87,6 +87,7 @@ pub mod loudness {
 }
 
 pub mod oscilloscope {
+    pub mod bands;
     pub mod processor;
     pub mod render;
     pub mod state;
@@ -119,6 +120,10 @@ pub mod waveform {
 pub mod options {
     use crate::dsp::SampleRate;
 
+    crate::macros::choice_enum!(#[derive(Default)] pub enum BandLayout {
+        #[default] Stacked => "Stacked lanes",
+        Overlaid => "Overlaid",
+    });
     crate::macros::choice_enum!(#[derive(Default)] pub enum StereometerMode {
         Lissajous => "Lissajous",
         DotCloud => "Dot Cloud",

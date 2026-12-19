@@ -2,10 +2,8 @@
 // Copyright (C) 2026 Maika Namuo
 
 use iced::Rectangle;
-use std::ops::Range;
 use std::sync::Arc;
 
-use super::processor::TRACE_COUNT;
 use crate::util::color::rgba_scale_alpha;
 use crate::visuals::render::common::sdf_primitive;
 use crate::visuals::render::common::{
@@ -16,16 +14,30 @@ use crate::visuals::render::common::{
 const FILL_ALPHA: f32 = 0.3;
 // The share of the width, at each end, over which the trace fades out.
 const END_FADE: f32 = 0.08;
+// A scrolling envelope only softens its oldest end a little.
+const ENVELOPE_FADE: f32 = 0.03;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TraceKind {
+    /// A waveform in -1..1 about the lane's middle.
+    Wave,
+    /// A level in 0..1 rising from the lane's floor (3-band mode's treble).
+    Envelope,
+}
+
+/// One line to draw in a lane, oldest first: phosphor ghosts come before the current trace.
+#[derive(Debug, Clone)]
+pub struct Trace {
+    pub samples: Arc<[f32]>,
+    pub color: [f32; 4],
+    pub kind: TraceKind,
+}
 
 #[derive(Debug, Clone)]
 pub struct OscilloscopeParams {
     pub geometry: crate::visuals::GeometryKey,
     pub bounds: Rectangle,
-    pub channels: Range<usize>,
-    pub samples_per_channel: usize,
-    pub slots: [usize; TRACE_COUNT],
-    pub samples: Arc<[f32]>,
-    pub colors: [[f32; 4]; TRACE_COUNT],
+    pub traces: Vec<Trace>,
     pub line_width: f32,
 }
 
@@ -33,34 +45,34 @@ impl OscilloscopeParams {
     fn build_vertices(&self, scratch: &mut GeometryScratch) {
         let stroke_width = self.line_width;
         let edge_inset = stroke_width * 0.5 + 0.5;
-
-        let samples_per_channel = self.samples_per_channel;
         let bounds = self.bounds;
         let clip = ClipTransform::from_bounds(bounds);
-        let trace = bounds.shrink(iced::padding::vertical(edge_inset.min(bounds.height * 0.5)));
-        let baseline = amplitude_y(trace, 0.0);
-        let step = bounds.width.max(1.0) / (samples_per_channel - 1) as f32;
-
+        let lane = bounds.shrink(iced::padding::vertical(edge_inset.min(bounds.height * 0.5)));
         let vertices = &mut scratch.instances;
         let positions = &mut scratch.points;
 
-        for channel_idx in self.channels.clone().rev() {
-            let start = channel_idx * samples_per_channel;
-            let channel_samples = &self.samples[start..start + samples_per_channel];
-            let color = self.colors[self.slots[channel_idx]];
-
+        for trace in &self.traces {
+            let count = trace.samples.len();
+            if count < 2 {
+                continue;
+            }
+            let step = bounds.width.max(1.0) / (count - 1) as f32;
+            let (baseline, fade) = match trace.kind {
+                TraceKind::Wave => (amplitude_y(lane, 0.0), END_FADE),
+                TraceKind::Envelope => (lane.y + lane.height, ENVELOPE_FADE),
+            };
+            let y_of = |sample: f32| match trace.kind {
+                TraceKind::Wave => amplitude_y(lane, sample.clamp(-1.0, 1.0)),
+                TraceKind::Envelope => baseline - sample.clamp(0.0, 1.0) * lane.height,
+            };
             positions.clear();
             positions.extend(
-                channel_samples
+                trace
+                    .samples
                     .iter()
                     .enumerate()
                     .filter(|(_, sample)| sample.is_finite())
-                    .map(|(i, &sample)| {
-                        (
-                            bounds.x + i as f32 * step,
-                            amplitude_y(trace, sample.clamp(-1.0, 1.0)),
-                        )
-                    }),
+                    .map(|(i, &sample)| (bounds.x + i as f32 * step, y_of(sample))),
             );
             decimate_line(positions, line_point_budget(bounds.width));
 
@@ -70,13 +82,13 @@ impl OscilloscopeParams {
                 positions,
                 baseline,
                 stroke_width,
-                color,
+                trace.color,
                 [
-                    rgba_scale_alpha(color, FILL_ALPHA),
-                    rgba_scale_alpha(color, 0.0),
+                    rgba_scale_alpha(trace.color, FILL_ALPHA),
+                    rgba_scale_alpha(trace.color, 0.0),
                 ],
                 clip,
-                END_FADE,
+                fade,
             );
         }
     }
@@ -104,11 +116,11 @@ mod tests {
         let params = OscilloscopeParams {
             geometry: crate::visuals::GeometryKey::new(),
             bounds,
-            channels: 0..1,
-            samples_per_channel: 4096,
-            slots: [0, 1],
-            samples: (0..4096).map(|i| [1.0, -1.0][i % 2]).collect(),
-            colors: [[1.0; 4]; TRACE_COUNT],
+            traces: vec![Trace {
+                samples: (0..4096).map(|i| [1.0, -1.0][i % 2]).collect(),
+                color: [1.0; 4],
+                kind: TraceKind::Wave,
+            }],
             line_width: 1.0,
         };
         let mut scratch = GeometryScratch::default();
