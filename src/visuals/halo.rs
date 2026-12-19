@@ -23,10 +23,10 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 /// Where the mouth sits: top and bottom row (share of the height), width and centre (share of
-/// the width). 0.1 spans the window; the open floor puts it under 300 Hz-3 kHz on the
-/// spectrum's own axis, its lips just under the line (docs/design/desk-deltas.md, Layout).
+/// the width). 0.1 spans the window; the open floor narrows it and puts its lips just under the
+/// line, centred over the stereometer's dome (docs/design/desk-deltas.md, Layout).
 const MOUTH_STACKED: [f32; 4] = [0.16, 0.94, 0.66, 0.5];
-const MOUTH_OPEN: [f32; 4] = [0.24, 0.74, 0.40, 0.56];
+const MOUTH_OPEN: [f32; 4] = [0.24, 0.74, 0.40, 0.5];
 
 /// Catppuccin Mocha's crust: the ground under the lights.
 pub const GROUND: Color = Color::from_rgb8(0x11, 0x11, 0x1B);
