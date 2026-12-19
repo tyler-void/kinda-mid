@@ -120,11 +120,11 @@ impl Default for HaloState {
 
 /// What one frame of the backdrop needs from the music.
 #[derive(Debug, Clone, Copy)]
-struct Frame {
-    time: f32,
-    energy: [f32; 3],
-    strings: [f32; MID_DETAIL],
-    mouth: [f32; 2],
+pub(crate) struct Frame {
+    pub(crate) time: f32,
+    pub(crate) energy: [f32; 3],
+    pub(crate) strings: [f32; MID_DETAIL],
+    pub(crate) mouth: [f32; 2],
 }
 
 /// The mean of the mid detail over `band` (Hz); the detail spans 250 Hz-4 kHz, log-spaced.
@@ -151,7 +151,12 @@ impl HaloState {
     /// springs at most 0.25 s, so the first frame after a stall is one long step, not a jump.
     /// Moves each band's envelope toward its level (0..1) and the strings after the mids. Takes
     /// time as a number, so it runs as well on a synthetic clock (offline analysis, tests).
-    fn advance(&mut self, dt: f32, voices: [f32; 3], detail: [f32; MID_DETAIL]) -> Frame {
+    pub(crate) fn advance(
+        &mut self,
+        dt: f32,
+        voices: [f32; 3],
+        detail: [f32; MID_DETAIL],
+    ) -> Frame {
         self.time += dt.max(0.0);
         let dt = dt.clamp(0.0, 0.25);
         for ((energy, voice), release) in self.energy.iter_mut().zip(voices).zip(RELEASE_S) {

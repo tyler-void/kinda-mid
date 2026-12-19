@@ -10,6 +10,10 @@ pub(crate) const ATTACK_S: f32 = 0.04;
 /// The bass, mid and treble releases (s): the room breathes with the music.
 pub(crate) const RELEASE_S: [f32; 3] = [0.3, 0.3, 0.4];
 
+/// The onset envelope's release (s): the shortest of the band releases, so successive hits
+/// stay apart.
+pub(crate) const ONSET_RELEASE_S: f32 = RELEASE_S[0];
+
 /// One step of an envelope from `current` toward `target`, `dt` seconds later, rising with
 /// `ATTACK_S` and falling with `release`.
 pub(crate) fn follow(current: f32, target: f32, dt: f32, release: f32) -> f32 {

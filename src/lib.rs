@@ -14,6 +14,9 @@ mod ui;
 mod util;
 mod visuals;
 
+/// Offline analysis with the app's own DSP, for the repository's tools.
+pub use visuals::analysis;
+
 use infra::AudioBackend;
 use persistence::settings::SettingsHandle;
 use std::{cell::RefCell, process::ExitCode, rc::Rc};
