@@ -30,6 +30,10 @@ crate::macros::bounded! {
 // Lava: the same colours as rising and sinking metaballs that merge on the beat.
 crate::macros::choice_enum!(#[derive(Default)] pub enum Backdrop { #[default] Plain => "Plain", Halo => "Halo", Lava => "Lava lamp" });
 
+// How the lit backdrop shows the treble: 0.1's 1-px glints, or soft sparks placed by the
+// treble's pan (PannedSparks, docs/design/desk-deltas.md).
+crate::macros::choice_enum!(#[derive(Default)] pub enum Sparks { #[default] Glints => "Glints", Soft => "Soft" });
+
 crate::macros::choice_enum!(#[derive(Default)] pub enum WindowLayout { #[default] Row => "Row", Stacked => "Stacked", Open => "Open floor" });
 
 const DEFAULT_SPECTRUM_SHARE: u32 = 60;
@@ -41,6 +45,10 @@ fn is_row(layout: &WindowLayout) -> bool {
 
 fn is_plain(backdrop: &Backdrop) -> bool {
     *backdrop == Backdrop::Plain
+}
+
+fn is_glints(sparks: &Sparks) -> bool {
+    *sparks == Sparks::Glints
 }
 
 fn is_default_share(share: &SpectrumShare) -> bool {
@@ -78,6 +86,8 @@ lossy::settings_struct! {
         pub spectrum_share: SpectrumShare = SpectrumShare::must(DEFAULT_SPECTRUM_SHARE),
         #[serde(skip_serializing_if = "is_plain")]
         pub backdrop: Backdrop = Backdrop::Plain,
+        #[serde(skip_serializing_if = "is_glints")]
+        pub sparks: Sparks = Sparks::Glints,
     }
 }
 

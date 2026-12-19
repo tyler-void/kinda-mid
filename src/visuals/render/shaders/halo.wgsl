@@ -8,7 +8,7 @@ struct Halo {
     ground: vec4<f32>,
     // rgb and peak alpha of each light
     lights: array<vec4<f32>, 5>,
-    // time (s), bass energy (0..1), brightness (0..1), unused
+    // time (s), bass energy (0..1), brightness (0..1), 1 when soft sparks replace the glints
     motion: vec4<f32>,
     // width, height of the drawn area in physical pixels; z = 1 for the lava lamp
     size: vec4<f32>,
@@ -121,10 +121,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     // With treble, a few specks on the lit surfaces catch the light for a moment, like dust in a
     // sunbeam; the bare ground between them stays still.
-    let pixel = floor(input.position.xy);
-    let treble = clamp(halo.voices.y, 0.0, 1.0);
-    let glint = step(1.0 - SPARKLE_SHARE * treble, hash(pixel * 0.731 + floor(time * 9.0)));
-    color = mix(color, vec3<f32>(1.0), glint * SPARKLE_ALPHA * treble * surface);
+    // (With soft sparks they are drawn by sparks.wgsl instead, over this pass.)
+    if (halo.motion.w < 0.5) {
+        let pixel = floor(input.position.xy);
+        let treble = clamp(halo.voices.y, 0.0, 1.0);
+        let glint = step(1.0 - SPARKLE_SHARE * treble, hash(pixel * 0.731 + floor(time * 9.0)));
+        color = mix(color, vec3<f32>(1.0), glint * SPARKLE_ALPHA * treble * surface);
+    }
     return vec4<f32>(color, 1.0);
 }
 

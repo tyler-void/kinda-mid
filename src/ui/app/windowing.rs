@@ -7,7 +7,7 @@ use super::message::Message;
 use super::{ActiveSettings, UiApp};
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{
-    Backdrop, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings, WindowLayout,
+    Backdrop, BarHeight, MainWindowSettings, PopoutWindowSettings, Sparks, UiSettings, WindowLayout,
 };
 #[cfg(target_os = "linux")]
 use crate::persistence::settings::{BarAlignment, clamp_bar_height};
@@ -295,7 +295,7 @@ impl UiApp {
         let arrangement = self.arrangement();
         self.visuals_page.arrange(arrangement);
         let backdrop = self.halo_on();
-        self.visuals_page.set_halo(backdrop);
+        self.visuals_page.set_halo(backdrop, self.soft_sparks());
         self.frames.borrow_mut().set_ambient(backdrop.is_some());
         Task::batch(tasks)
     }
@@ -309,6 +309,11 @@ impl UiApp {
             Backdrop::Halo => Some(false),
             Backdrop::Lava => Some(true),
         }
+    }
+
+    /// Whether the lit backdrop draws its treble as soft sparks (PannedSparks).
+    pub(super) fn soft_sparks(&self) -> bool {
+        self.settings_handle.borrow().data.main_window.sparks == Sparks::Soft
     }
 
     /// The main window's arrangement from the settings; the bar is always a row.

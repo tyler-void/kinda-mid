@@ -33,6 +33,7 @@ pub struct VisualsPage {
     // Some while a lit backdrop is on; the flag picks the lava lamp over the Halo.
     halo: Option<RefCell<HaloState>>,
     lava: bool,
+    soft_sparks: bool,
     hovered_pane: Option<Pane>,
 }
 
@@ -67,6 +68,7 @@ impl VisualsPage {
             share: 60,
             halo: None,
             lava: false,
+            soft_sparks: false,
             hovered_pane: None,
         }
     }
@@ -121,15 +123,22 @@ impl VisualsPage {
             .map(|slot| &slot.content);
         // The grain goes last, over every layer, as grain on a print does.
         let open = self.arrangement == Arrangement::Open;
-        stack![halo(state, spectrum, self.lava, open), visuals, grain()].into()
+        stack![
+            halo(state, spectrum, self.lava, open, self.soft_sparks),
+            visuals,
+            grain()
+        ]
+        .into()
     }
 
     /// Turns the lit backdrop on (`Some(lava)`) or off; it keeps its clock while it stays on.
-    pub(in crate::ui) fn set_halo(&mut self, backdrop: Option<bool>) {
+    /// `soft_sparks` draws its treble as soft sparks instead of glints.
+    pub(in crate::ui) fn set_halo(&mut self, backdrop: Option<bool>, soft_sparks: bool) {
         if backdrop.is_some() != self.halo.is_some() {
             self.halo = backdrop.map(|_| RefCell::default());
         }
         self.lava = backdrop == Some(true);
+        self.soft_sparks = soft_sparks;
     }
 
     fn visuals_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {
