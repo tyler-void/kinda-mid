@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Maika Namuo
 
-use super::processor::{BAND_COUNT, FULL_BAND, StereometerSnapshot};
+use super::processor::{BAND_COUNT, FULL_BAND, FieldFrame, StereometerSnapshot};
 use super::render::{
-    CORR_LABEL_GAP, CORR_LABEL_H, CORR_LABEL_W, CORR_TRAIL_STEP, FixedTrail, StereometerParams,
+    CORR_LABEL_GAP, CORR_LABEL_H, CORR_LABEL_W, CORR_TRAIL_STEP, FIELD_LABEL_GAP, FieldParams,
+    FixedTrail, StereometerParams,
 };
 use crate::persistence::settings::StereometerSettings;
 use crate::util::color::color_to_rgba;
 use crate::visuals::{
     options::{CorrelationMeterMode, CorrelationMeterSide, StereometerMode},
-    palettes::{self, stereometer::SIZE as PALETTE_SIZE},
+    palettes::{
+        self,
+        stereometer::{SIZE as PALETTE_SIZE, slot},
+    },
     render::common::{amplitude_y, paragraph},
 };
 use iced::advanced::text::Paragraph as _;
@@ -18,6 +22,8 @@ use iced::{Color, Point, Size};
 use std::sync::Arc;
 
 const CORR_LABEL_SIZE: f32 = 10.0;
+// Below this the field's rim has settled to its quiet width.
+const FIELD_QUIET_LOUDNESS: f32 = 1.0e-3;
 
 crate::macros::default_struct! {
     pub(crate) struct StereometerState {
@@ -27,6 +33,11 @@ crate::macros::default_struct! {
         palette: [Color; PALETTE_SIZE] = palettes::stereometer::COLORS,
         settings: StereometerSettings = StereometerSettings::default(),
         labels: [Paragraph; 3] = ["+1", "0", "-1"].map(|label| {
+            paragraph(label, CORR_LABEL_SIZE, Size::new(CORR_LABEL_W, CORR_LABEL_H))
+        }),
+        field: Option<FieldFrame> = None,
+        correlation: f32 = 0.0,
+        side_labels: [Paragraph; 2] = ["L", "R"].map(|label| {
             paragraph(label, CORR_LABEL_SIZE, Size::new(CORR_LABEL_W, CORR_LABEL_H))
         }),
         geometry: crate::visuals::GeometryKey = crate::visuals::GeometryKey::new(),
@@ -49,12 +60,15 @@ impl StereometerState {
     pub fn reset_audio(&mut self) {
         self.points = Default::default();
         (self.trails, self.trail_clock) = Default::default();
+        (self.field, self.correlation) = (None, 0.0);
         self.geometry.invalidate();
     }
 
     pub fn apply_snapshot(&mut self, snap: StereometerSnapshot) {
         self.geometry.invalidate();
         self.points = snap.points;
+        self.field = snap.field;
+        self.correlation = snap.correlations[FULL_BAND];
         let clock = self.trail_clock + snap.elapsed / CORR_TRAIL_STEP;
         self.trail_clock = clock.fract();
         let bands = 1 + BAND_COUNT * usize::from(self.settings.bands().analyzed());
@@ -64,8 +78,12 @@ impl StereometerState {
     }
 
     pub(in crate::visuals) fn is_quiescent(&self) -> bool {
-        let bands =
-            1 + BAND_COUNT * usize::from(self.settings.mode == StereometerMode::DotCloudBands);
+        let field = self.field_params();
+        let bands = 1 + BAND_COUNT
+            * usize::from(self.settings.mode == StereometerMode::DotCloudBands || field.is_some());
+        if field.is_some_and(|field| field.loudness > FIELD_QUIET_LOUDNESS) {
+            return false;
+        }
         let trails = match self.settings.correlation_meter {
             CorrelationMeterMode::Off => 0,
             CorrelationMeterMode::SingleBand => 1,
@@ -79,6 +97,17 @@ impl StereometerState {
         }) && self.trails[..trails]
             .iter()
             .all(|trail| !trail.is_empty() && trail.iter().all(|value| *value == 0.0))
+    }
+
+    // The field once the processor feeds it; 0.1 until then.
+    fn field_params(&self) -> Option<FieldParams> {
+        let frame = self.field.filter(|_| self.settings.field)?;
+        Some(FieldParams {
+            window: frame.window,
+            trail: frame.trail,
+            loudness: frame.loudness,
+            correlation: self.correlation,
+        })
     }
 
     pub fn visual_params(&self, bounds: iced::Rectangle) -> Option<StereometerParams> {
@@ -97,10 +126,11 @@ impl StereometerState {
             dot_radius: s.dot_radius.get(),
             rotation: s.rotation.get(),
             flip: s.flip,
-            unipolar: s.unipolar && s.mode != StereometerMode::Lissajous,
+            unipolar: s.unipolar && (s.mode != StereometerMode::Lissajous || s.field),
             correlation_meter: s.correlation_meter,
             correlation_meter_side: s.correlation_meter_side,
             trails: self.trails,
+            field: self.field_params(),
         })
     }
 }
@@ -115,7 +145,21 @@ crate::visuals::visualization_widget!(
         };
         let side = params.correlation_meter_side;
         let (_, meter) = params.meter_layout();
+        let base = params.field_base();
         renderer.draw_primitive(bounds, params);
+
+        // The field's only text: a faint L and R at the ends of the base, in the rim's ink.
+        if let Some((y, [left, right], left_is_l)) = base {
+            let color = state.palette[slot::CORR_CENTER];
+            let [l, r] = &state.side_labels;
+            let (on_left, on_right) = if left_is_l { (l, r) } else { (r, l) };
+            for (label, x, align_right) in [(on_left, left, false), (on_right, right, true)] {
+                let size = label.min_bounds();
+                let x = if align_right { x - size.width } else { x };
+                let y = y - size.height - FIELD_LABEL_GAP;
+                text::Renderer::fill_paragraph(renderer, label, Point::new(x, y), color, bounds);
+            }
+        }
 
         if let Some(meter) = meter.filter(|meter| meter.width > 0.0 && meter.height > 0.0) {
             let left = side == CorrelationMeterSide::Left;

@@ -29,6 +29,7 @@ settings_messages!(pane, settings, value {
     Rotation(i8) => settings.rotation.set(value);
     Flip(bool) => set(&mut settings.flip, value);
     Unipolar(bool) => set(&mut settings.unipolar, value);
+    Field(bool) => set(&mut settings.field, value);
     Mode(StereometerMode) => set(&mut settings.mode, value);
     Scale(StereometerScale) => set(&mut settings.scale, value);
     CorrelationMeter(CorrelationMeterMode) => set(&mut settings.correlation_meter, value);
@@ -37,7 +38,8 @@ settings_messages!(pane, settings, value {
 
 settings_view! {
     pane as settings {
-        let dot_mode = settings.mode != StereometerMode::Lissajous;
+        // The field draws a dot cloud whatever the mode.
+        let dot_mode = settings.mode != StereometerMode::Lissajous || settings.field;
         let meter = form!(
             pick("Mode", StereometerMode::ALL, settings.mode, Mode);
             slider!(
@@ -59,12 +61,15 @@ settings_view! {
             );
             toggle("Flip", settings.flip, Flip);
             dot_mode.then(|| toggle("Unipolar", settings.unipolar, Unipolar));
+            toggle("Field", settings.field, Field);
             dot_mode.then(|| slider!(
                 "Dot size", settings.dot_radius.get(), DOT_RANGE, DotRadius, "{:.1} px"
             ));
         );
 
+        // The field's rim reads the correlation over the same window.
         let metered = settings.correlation_meter != CorrelationMeterMode::Off;
+        let windowed = metered || settings.field;
     }
     "Meter" => meter;
     "Display" => display;
@@ -77,7 +82,7 @@ settings_view! {
             "Side", CorrelationMeterSide::ALL, settings.correlation_meter_side,
             CorrelationSide,
         ));
-        metered.then(|| slider!(
+        windowed.then(|| slider!(
             "Window", settings.correlation_window.get(), CORRELATION_RANGE,
             CorrelationWindow, fmt_ms(settings.correlation_window.get(), 0)
         ));

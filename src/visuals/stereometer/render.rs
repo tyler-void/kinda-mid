@@ -6,7 +6,10 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use super::processor::{BAND_COUNT, FULL_BAND};
-use crate::util::{color::rgba_scale_alpha, lerp};
+use crate::util::{
+    color::{color_to_rgba, lerp_rgba, rgba_scale_alpha},
+    lerp,
+};
 use crate::visuals::options::{
     CorrelationMeterMode, CorrelationMeterSide, StereometerMode, StereometerScale,
 };
@@ -15,6 +18,7 @@ use crate::visuals::render::common::{
     ClipTransform, RadialDotTemplate, SdfInstance, amplitude_y, bounds_fingerprint,
     gradient_quad_instance, line_instance, quad_instance, sdf_primitive,
 };
+use iced::Color;
 
 // For length >= f32::EPSILON: radius = min((0.66834 * length)^0.3, 1).
 const SCALED_MODE_MIN_SQUARED: f32 = f32::EPSILON * f32::EPSILON;
@@ -39,6 +43,55 @@ pub(super) const CORR_TRAIL_LEN: usize = 32;
 pub(super) const CORR_TRAIL_STEP: f32 = 1.0 / 60.0;
 const CORR_VPAD_RATIO: f32 = 5.0 / 64.0;
 const CORR_EDGE: f32 = 6.0;
+
+// StereoField (docs/design/desk-deltas.md). The bands' dots: Catppuccin Mocha peach, pink and
+// mauve (band-bass, band-mid, band-treble), bass to treble, at 55%. The theme's band slots stay
+// 0.1's: a palette's size is fixed by the theme files already written.
+const FIELD_BAND_COLORS: [Color; BAND_COUNT] = [
+    Color::from_rgb8(0xFA, 0xB3, 0x87),
+    Color::from_rgb8(0xF5, 0xC2, 0xE7),
+    Color::from_rgb8(0xCB, 0xA6, 0xF7),
+];
+const FIELD_BAND_ALPHA: f32 = 0.55;
+// The rim's stroke (px) and alpha: base + per unit of loudness.
+const RIM_WIDTH: (f32, f32) = (1.2, 7.0);
+const RIM_ALPHA: (f32, f32) = (0.30, 0.45);
+// The widest rim's half: the disc is drawn this much smaller, so the rim is never cut.
+const RIM_INSET: f32 = (RIM_WIDTH.0 + RIM_WIDTH.1) * 0.5;
+const RIM_SEGMENTS_PER_HALF_TURN: usize = 64;
+pub(super) const FIELD_LABEL_GAP: f32 = 3.0;
+
+// A field dot's opacity by its age in samples (0 the newest): full through the window, then
+// fading to nothing across the trail.
+fn field_fade(age: usize, window: usize, trail: usize) -> f32 {
+    match age.checked_sub(window) {
+        None => 1.0,
+        Some(age) => 1.0 - (age + 1) as f32 / (trail + 1) as f32,
+    }
+}
+
+fn rim_width(loudness: f32) -> f32 {
+    RIM_WIDTH.0 + RIM_WIDTH.1 * loudness.clamp(0.0, 1.0)
+}
+
+// From `ink` toward `in_phase` as L and R agree (correlation 1), toward `out_of_phase` as they
+// cancel (-1); its alpha scaled by 0.30 + 0.45 x loudness.
+fn rim_color(
+    ink: [f32; 4],
+    in_phase: [f32; 4],
+    out_of_phase: [f32; 4],
+    correlation: f32,
+    loudness: f32,
+) -> [f32; 4] {
+    let correlation = correlation.clamp(-1.0, 1.0);
+    let toward = if correlation >= 0.0 {
+        in_phase
+    } else {
+        out_of_phase
+    };
+    let color = lerp_rgba(ink, toward, correlation.abs());
+    rgba_scale_alpha(color, RIM_ALPHA.0 + RIM_ALPHA.1 * loudness.clamp(0.0, 1.0))
+}
 
 fn corr_opacity(age: usize, trail_len: usize) -> f32 {
     (1.0 - (age + 1) as f32 / trail_len as f32).powf(2.4)
@@ -79,6 +132,16 @@ impl Deref for FixedTrail {
     }
 }
 
+// What the field draws with, beside the points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldParams {
+    // Samples in the window and in the trail before it.
+    pub window: usize,
+    pub trail: usize,
+    pub loudness: f32,
+    pub correlation: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct StereometerParams {
     pub geometry: crate::visuals::GeometryKey,
@@ -95,6 +158,8 @@ pub struct StereometerParams {
     pub correlation_meter: CorrelationMeterMode,
     pub correlation_meter_side: CorrelationMeterSide,
     pub trails: [FixedTrail; BAND_COUNT + 1],
+    // StereoField, in place of the mode's trace and the correlation bar.
+    pub field: Option<FieldParams>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -112,12 +177,16 @@ struct Projection {
 
 impl Projection {
     fn from_params(p: &StereometerParams, bounds: Rectangle) -> Self {
-        let scale = if p.mode == StereometerMode::Lissajous {
+        let scale = if p.mode == StereometerMode::Lissajous && p.field.is_none() {
             StereometerScale::Linear
         } else {
             p.scale
         };
-        Self::new(scale, p.rotation, p.flip, p.unipolar, bounds)
+        let mut projection = Self::new(scale, p.rotation, p.flip, p.unipolar, bounds);
+        if p.field.is_some() {
+            projection.radius = (projection.radius - RIM_INSET).max(0.0);
+        }
+        projection
     }
 
     fn new(
@@ -253,12 +322,12 @@ impl StereometerParams {
             }
         }
 
-        let axes = 1 + usize::from(self.mode != StereometerMode::Lissajous);
+        let axes = 1 + usize::from(self.mode != StereometerMode::Lissajous || self.field.is_some());
         GRID_AXES[..axes].iter().for_each(|&(a, b)| add_line(a, b));
     }
 
     pub(super) fn meter_layout(&self) -> (Rectangle, Option<Rectangle>) {
-        let has_meter = self.correlation_meter != CorrelationMeterMode::Off;
+        let has_meter = self.correlation_meter != CorrelationMeterMode::Off && self.field.is_none();
         let left = self.correlation_meter_side == CorrelationMeterSide::Left;
         let scale = match self.correlation_meter {
             CorrelationMeterMode::SingleBand => 0.5,
@@ -311,9 +380,23 @@ impl StereometerParams {
             radial_scale,
             self.dot_radius,
             clip,
-            self.mode == StereometerMode::DotCloudBands,
+            self.mode == StereometerMode::DotCloudBands && self.field.is_none(),
         );
         let dot = |l, r, color| dots.instance(projection.visible(projection.rotated(l, r)), color);
+
+        if let Some(field) = self.field {
+            // Every sample of each band, oldest first, so the newest dots lie on top.
+            for (points, color) in self.points[1..].iter().zip(FIELD_BAND_COLORS) {
+                let [r, g, b, a] = color_to_rgba(color);
+                let alpha = a * FIELD_BAND_ALPHA;
+                let newest = points.len().saturating_sub(1);
+                out.extend(points.iter().enumerate().map(|(index, &(left, right))| {
+                    let fade = field_fade(newest - index, field.window, field.trail);
+                    dot(left, right, [r, g, b, alpha * fade])
+                }));
+            }
+            return;
+        }
 
         let points = &self.points[FULL_BAND];
         match self.mode {
@@ -342,6 +425,64 @@ impl StereometerParams {
                 }
             }
         }
+    }
+
+    // The half-disc's rim (the whole circle when not unipolar) as the meter: its width and
+    // alpha follow the loudness, its colour the correlation.
+    fn add_rim_vertices(
+        &self,
+        out: &mut Vec<SdfInstance>,
+        projection: Projection,
+        field: FieldParams,
+        clip: ClipTransform,
+    ) {
+        let palette = &self.palette;
+        let color = rim_color(
+            palette[slot::CORR_CENTER],
+            palette[slot::CORR_POSITIVE],
+            palette[slot::CORR_NEGATIVE],
+            field.correlation,
+            field.loudness,
+        );
+        if color[3] < f32::EPSILON || projection.radius <= 0.0 {
+            return;
+        }
+        let width = rim_width(field.loudness);
+        let (start, turn) = if projection.unipolar {
+            (std::f32::consts::PI, std::f32::consts::PI)
+        } else {
+            (0.0, std::f32::consts::TAU)
+        };
+        let segments = RIM_SEGMENTS_PER_HALF_TURN * if projection.unipolar { 1 } else { 2 };
+        let point = |step: usize| {
+            let (sin, cos) = (start + turn * step as f32 / segments as f32).sin_cos();
+            (
+                projection.cx + cos * projection.radius,
+                projection.cy + sin * projection.radius,
+            )
+        };
+        out.extend(
+            (0..segments)
+                .map(|step| line_instance(point(step), point(step + 1), color, color, width, clip)),
+        );
+    }
+
+    // Where the faint L and R go: inside the rim at the ends of the base, each on the side
+    // its channel leans toward. Returns the base's y, its inner left and right x, and whether
+    // L is on the left.
+    pub(super) fn field_base(&self) -> Option<(f32, [f32; 2], bool)> {
+        self.field?;
+        let projection = Projection::from_params(self, self.meter_layout().0);
+        let reach = projection.radius - RIM_INSET - FIELD_LABEL_GAP;
+        if reach <= 0.0 {
+            return None;
+        }
+        let left_is_l = projection.project(1.0, 0.0).0 <= projection.cx;
+        Some((
+            projection.cy,
+            [projection.cx - reach, projection.cx + reach],
+            left_is_l,
+        ))
     }
 
     fn add_correlation_vertices(
@@ -441,6 +582,9 @@ sdf_primitive!(
             let clip = ClipTransform::from_bounds(self.bounds);
             let (vector, correlation) = self.meter_layout();
             let projection = Projection::from_params(self, vector);
+            if let Some(field) = self.field {
+                self.add_rim_vertices(&mut scratch.instances, projection, field, clip);
+            }
             self.add_trace_vertices(&mut scratch.instances, projection, clip);
             if let Some(meter) = correlation {
                 self.add_correlation_vertices(
@@ -502,6 +646,75 @@ mod tests {
             (-EPS..=BOUNDS.width + EPS).contains(&x) && (-EPS..=BOUNDS.height + EPS).contains(&y),
             "({x}, {y}) outside {BOUNDS:?}"
         );
+    }
+
+    #[test]
+    fn field_dots_hold_through_the_window_and_fade_across_the_trail() {
+        let (window, trail) = (960, 2_880);
+        assert!((0..window).all(|age| field_fade(age, window, trail) == 1.0));
+        let fades: Vec<_> = (window..window + trail)
+            .map(|age| field_fade(age, window, trail))
+            .collect();
+        assert!(fades.array_windows().all(|[newer, older]| older < newer));
+        assert!(fades[0] < 1.0 && fades[trail - 1] > 0.0);
+        assert!((field_fade(window + trail / 2, window, trail) - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rim_follows_loudness_and_correlation() {
+        let ink = [0.4, 0.4, 0.5, 1.0];
+        let green = [0.6, 0.9, 0.6, 1.0];
+        let red = [0.9, 0.5, 0.6, 1.0];
+        let rim = |correlation, loudness| rim_color(ink, green, red, correlation, loudness);
+        assert_eq!(rim(1.0, 0.0), [0.6, 0.9, 0.6, 0.30]);
+        assert_eq!(rim(0.0, 1.0), [0.4, 0.4, 0.5, 0.75]);
+        assert_eq!(rim(-1.0, 0.0), [0.9, 0.5, 0.6, 0.30]);
+        let halfway = rim(-0.5, 0.5);
+        for (channel, expected) in halfway.iter().zip([0.65, 0.45, 0.55, 0.525]) {
+            assert!((channel - expected).abs() < 1e-6, "{halfway:?}");
+        }
+        assert_eq!(rim(2.0, 3.0), rim(1.0, 1.0));
+        assert_eq!((rim_width(0.0), rim_width(1.0)), (1.2, 8.2));
+        assert_eq!(rim_width(-1.0), 1.2);
+    }
+
+    #[test]
+    fn field_puts_l_and_r_where_their_channels_lean() {
+        let field = FieldParams {
+            window: 1,
+            trail: 0,
+            loudness: 0.0,
+            correlation: 0.0,
+        };
+        let params = |rotation, flip, field| StereometerParams {
+            geometry: crate::visuals::GeometryKey::new(),
+            grid: crate::visuals::GeometryKey::new(),
+            bounds: BOUNDS,
+            points: Default::default(),
+            palette: [[0.0; 4]; PALETTE_SIZE],
+            mode: StereometerMode::DotCloud,
+            scale: Scaled,
+            dot_radius: 1.0,
+            rotation,
+            flip,
+            unipolar: true,
+            correlation_meter: CorrelationMeterMode::SingleBand,
+            correlation_meter_side: CorrelationMeterSide::Right,
+            trails: Default::default(),
+            field,
+        };
+        assert!(params(-1, true, None).field_base().is_none());
+        // 0.1's view: L leans left. Unflipped, it leans right.
+        for (flip, left_is_l) in [(true, true), (false, false)] {
+            let field = params(-1, flip, Some(field));
+            // The field drops the correlation bar: the disc takes the whole pane.
+            assert!(field.meter_layout().1.is_none());
+            let (y, [left, right], l) = field.field_base().unwrap();
+            assert_eq!(l, left_is_l);
+            assert_eq!(y, BOUNDS.height);
+            assert!(left < BOUNDS.width * 0.5 && right > BOUNDS.width * 0.5);
+            assert!((left + right - BOUNDS.width).abs() < EPS);
+        }
     }
 
     #[test]

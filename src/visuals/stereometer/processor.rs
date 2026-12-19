@@ -13,6 +13,22 @@ const BAND_DISPLAY_GAIN: f32 = 0.8;
 // Per cloud, including full-band.
 const MAX_SNAPSHOT_POINTS: usize = 16_384;
 
+// StereoField (docs/design/desk-deltas.md): its own band edges, the trail behind the window,
+// how each band is scaled against its own recent peak, and the loudness that drives the rim.
+pub(super) const FIELD_SPLITS_HZ: [f32; 2] = [250.0, 4_000.0];
+const FIELD_TRAIL_S: f32 = 0.06;
+// The time constant over which a band's (and the window's) remembered peak lets go: about
+// the last 8 s.
+const FIELD_MEMORY_S: f32 = 8.0;
+// A band's recent peak is drawn at this amplitude (0.1's split-band display gain), but never
+// gained more than this, so a band that is quiet against its last ~8 s stays quiet.
+const FIELD_BAND_TARGET: f32 = BAND_DISPLAY_GAIN;
+const FIELD_MAX_GAIN: f32 = 8.0;
+const FIELD_LOUDNESS_RISE_S: f32 = 0.03;
+const FIELD_LOUDNESS_FALL_S: f32 = 0.3;
+// Below this remembered RMS (-80 dBFS) the window is silence, not a quiet passage.
+const FIELD_SILENCE_RMS: f32 = 1.0e-4;
+
 crate::macros::default_struct! {
     #[derive(Debug, Clone, Copy)]
     pub struct StereometerConfig {
@@ -21,6 +37,9 @@ crate::macros::default_struct! {
         pub target_sample_count: usize = 2_000,
         pub correlation_window: Seconds = Seconds::must(0.3),
         pub bands: Bands = Bands::Off,
+        // StereoField: bands split at `FIELD_SPLITS_HZ`, every sample of the window and its
+        // trail, each band scaled against its own last ~8 s, and the window's loudness.
+        pub field: bool = false,
     }
 }
 
@@ -42,9 +61,46 @@ pub struct StereometerSnapshot {
     pub elapsed: f32,
     pub points: [Arc<[(f32, f32)]>; BAND_COUNT + 1],
     pub correlations: [f32; BAND_COUNT + 1],
+    pub field: Option<FieldFrame>,
+}
+
+// What StereoField adds to a snapshot. Each band's points (oldest first) end with the newest
+// `window` samples; up to `trail` older samples come before them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldFrame {
+    pub window: usize,
+    pub trail: usize,
+    // The window's RMS against its own last ~8 s, eased (rise 30 ms, fall 300 ms), 0..=1.
+    pub loudness: f32,
+}
+
+// One step of a one-pole envelope from `current` toward `target`, `dt` s later: rising with
+// `rise`, falling with `fall` (time constants, s), so it behaves the same at any block size.
+fn follow(current: f32, target: f32, dt: f32, rise: f32, fall: f32) -> f32 {
+    let tau = if target > current { rise } else { fall };
+    lerp(current, target, smoothing_weight(dt, tau))
+}
+
+// A peak remembered over about the last `FIELD_MEMORY_S`: it jumps to a louder peak and
+// relaxes exponentially otherwise.
+fn remember_peak(remembered: f32, peak: f32, dt: f32) -> f32 {
+    peak.max(remembered * (-dt / FIELD_MEMORY_S).exp())
+}
+
+// The gain that draws a band's remembered peak at `FIELD_BAND_TARGET`, capped.
+fn field_band_gain(remembered_peak: f32) -> f32 {
+    (FIELD_BAND_TARGET / remembered_peak.max(f32::MIN_POSITIVE)).min(FIELD_MAX_GAIN)
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct FieldLevels {
+    band_peaks: [f32; BAND_COUNT],
+    rms_peak: f32,
+    loudness: f32,
 }
 
 type BandSplitter = ThreeBand<2>;
+type Points = Arc<[(f32, f32)]>;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Correlator {
@@ -81,15 +137,25 @@ pub struct StereometerProcessor {
     band_splitter: BandSplitter,
     correlators: [Correlator; BAND_COUNT + 1],
     silent_frames: usize,
+    field: FieldLevels,
+}
+
+fn band_splitter(config: &StereometerConfig) -> BandSplitter {
+    if config.field {
+        BandSplitter::with_splits(config.sample_rate, FIELD_SPLITS_HZ)
+    } else {
+        BandSplitter::new(config.sample_rate)
+    }
 }
 
 impl StereometerProcessor {
     pub fn new(config: StereometerConfig) -> Self {
         Self {
             histories: Default::default(),
-            band_splitter: BandSplitter::new(config.sample_rate),
+            band_splitter: band_splitter(&config),
             correlators: Default::default(),
             silent_frames: 0,
+            field: FieldLevels::default(),
             config,
         }
     }
@@ -99,6 +165,63 @@ impl StereometerProcessor {
         self.band_splitter.clear();
         self.correlators = Default::default();
         self.silent_frames = 0;
+        self.field = FieldLevels::default();
+    }
+
+    // Each band's window and trail, every sample, scaled against the band's own last ~8 s;
+    // and the window's loudness. `frames` is the window's length.
+    fn field_frame(
+        &mut self,
+        frames: usize,
+        trail: usize,
+        dt: f32,
+    ) -> ([Points; BAND_COUNT], FieldFrame) {
+        let levels = &mut self.field;
+        let points = std::array::from_fn(|band| {
+            let history = &mut self.histories[band + 1];
+            if history.len() < frames {
+                return Arc::default();
+            }
+            history.retain_back(frames + trail);
+            let data = history.make_contiguous();
+            let peak = data[data.len() - frames..]
+                .iter()
+                .fold(0.0_f32, |peak, &(left, right)| {
+                    peak.max(left.abs()).max(right.abs())
+                });
+            levels.band_peaks[band] = remember_peak(levels.band_peaks[band], peak, dt);
+            let gain = field_band_gain(levels.band_peaks[band]);
+            data.iter()
+                .map(|&(left, right)| (left * gain, right * gain))
+                .collect()
+        });
+
+        let window = &self.histories[FULL_BAND];
+        let window = window.range(window.len() - frames..);
+        let power = window
+            .map(|&(left, right)| f64::from(left).powi(2) + f64::from(right).powi(2))
+            .sum::<f64>()
+            / (2 * frames) as f64;
+        let rms = power.sqrt() as f32;
+        levels.rms_peak = remember_peak(levels.rms_peak, rms, dt);
+        let target = if levels.rms_peak > FIELD_SILENCE_RMS {
+            (rms / levels.rms_peak).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        levels.loudness = follow(
+            levels.loudness,
+            target,
+            dt,
+            FIELD_LOUDNESS_RISE_S,
+            FIELD_LOUDNESS_FALL_S,
+        );
+        let frame = FieldFrame {
+            window: frames,
+            trail,
+            loudness: levels.loudness,
+        };
+        (points, frame)
     }
 
     pub fn process_block(&mut self, block: &AudioBlock<'_>) -> Option<StereometerSnapshot> {
@@ -106,6 +229,8 @@ impl StereometerProcessor {
         self.set_config_field(|config| &mut config.sample_rate, sample_rate);
 
         let mode = self.config.bands;
+        let field = self.config.field;
+        let band_gain = if field { 1.0 } else { BAND_DISPLAY_GAIN };
         let frame = sample_rate.hz().recip();
         // A zero window would pin correlation to +/-1.
         let window = self.config.correlation_window.get().max(frame);
@@ -128,7 +253,7 @@ impl StereometerProcessor {
                 {
                     correlator.update(left, right, alpha);
                     if mode == Bands::Points {
-                        history.push_back((left * BAND_DISPLAY_GAIN, right * BAND_DISPLAY_GAIN));
+                        history.push_back((left * band_gain, right * band_gain));
                     }
                 }
             }
@@ -152,9 +277,22 @@ impl StereometerProcessor {
             .target_sample_count
             .clamp(1, frames)
             .min(MAX_SNAPSHOT_POINTS);
+        let elapsed = block.duration();
+        let field = (field && mode == Bands::Points).then(|| {
+            let trail = sample_rate
+                .frames(FIELD_TRAIL_S)
+                .min(MAX_SNAPSHOT_POINTS.saturating_sub(frames));
+            self.field_frame(frames.min(MAX_SNAPSHOT_POINTS), trail, elapsed)
+        });
+        // The field's bands come with their trail; the other clouds are 0.1's window.
+        let (mut field_points, field) = field.unzip();
         Some(StereometerSnapshot {
-            elapsed: block.duration(),
-            points: self.histories.each_mut().map(|history| {
+            elapsed,
+            points: std::array::from_fn(|index| {
+                if let Some(points) = field_points.as_mut().filter(|_| index != FULL_BAND) {
+                    return std::mem::take(&mut points[index - 1]);
+                }
+                let history = &mut self.histories[index];
                 if history.len() < frames {
                     return Arc::default();
                 }
@@ -175,6 +313,7 @@ impl StereometerProcessor {
             correlations: self
                 .correlators
                 .map(|correlator| if silent { 0.0 } else { correlator.value() }),
+            field,
         })
     }
 }
@@ -187,7 +326,7 @@ impl Configurable for StereometerProcessor {
     }
 
     fn update_config(&mut self, config: StereometerConfig) {
-        if self.config.sample_rate != config.sample_rate {
+        if self.config.sample_rate != config.sample_rate || self.config.field != config.field {
             *self = Self::new(config);
             return;
         }
@@ -363,6 +502,152 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn field_config() -> StereometerConfig {
+        StereometerConfig {
+            bands: Bands::Points,
+            field: true,
+            ..Default::default()
+        }
+    }
+
+    // `frames` of a sine at `frequency` and `amplitude` on both channels, from frame `start`.
+    fn stereo_tone(frequency: f64, amplitude: f32, start: usize, frames: usize) -> Vec<f32> {
+        (start..start + frames)
+            .flat_map(|frame| {
+                let phase = std::f64::consts::TAU * frequency * frame as f64 / 48_000.0;
+                let sample = amplitude * phase.sin() as f32;
+                [sample, sample]
+            })
+            .collect()
+    }
+
+    fn band_rms(points: &[(f32, f32)]) -> f64 {
+        (points
+            .iter()
+            .map(|&(left, _)| f64::from(left).powi(2))
+            .sum::<f64>()
+            / points.len() as f64)
+            .sqrt()
+    }
+
+    #[test]
+    fn field_splits_at_250_hz_and_4_khz() {
+        // An LR4 crossover passes half the amplitude to each side at its edge.
+        for (frequency, halves) in [(250.0, [0, 1]), (4_000.0, [1, 2])] {
+            let mut splitter = BandSplitter::with_splits(SampleRate::DEFAULT, FIELD_SPLITS_HZ);
+            let mut bands = [const { Vec::new() }; BAND_COUNT];
+            for (frame, &sample) in stereo_tone(frequency, 1.0, 0, 48_000)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .enumerate()
+            {
+                let split = splitter.process(sample);
+                if frame >= 24_000 {
+                    for (band, [left, right]) in bands.iter_mut().zip(split) {
+                        band.push((left, right));
+                    }
+                }
+            }
+            for half in halves {
+                let rms = band_rms(&bands[half]);
+                let expected = 0.5 / 2.0_f64.sqrt();
+                assert!(
+                    (rms - expected).abs() < 0.01,
+                    "{frequency} Hz, band {half}: {rms} vs {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn field_bands_carry_their_trail_and_are_scaled_against_their_own_peak() {
+        let window = SampleRate::DEFAULT.frames(0.02);
+        let trail = SampleRate::DEFAULT.frames(FIELD_TRAIL_S);
+        for (amplitude, expected_peak) in [(0.2, FIELD_BAND_TARGET), (0.01, 0.01 * FIELD_MAX_GAIN)]
+        {
+            let mut processor = StereometerProcessor::new(field_config());
+            let samples = stereo_tone(1_000.0, amplitude, 0, 48_000);
+            let snapshot = processor
+                .process_block(&AudioBlock::fallback(&samples, 2, SampleRate::DEFAULT))
+                .unwrap();
+            let field = snapshot.field.unwrap();
+            assert_eq!((field.window, field.trail), (window, trail));
+            // 0.1's full-band cloud is untouched.
+            assert_eq!(snapshot.points[FULL_BAND].len(), window);
+            let mid = &snapshot.points[2];
+            assert_eq!(mid.len(), window + trail);
+            let peak = mid
+                .iter()
+                .fold(0.0_f32, |peak, &(left, _)| peak.max(left.abs()));
+            assert!(
+                (peak - expected_peak).abs() < 0.01 * expected_peak,
+                "{amplitude}: {peak} vs {expected_peak}"
+            );
+        }
+
+        // Off again, the bands are 0.1's split-band window.
+        let mut processor = StereometerProcessor::new(field_config());
+        processor.update_config(StereometerConfig {
+            field: false,
+            ..processor.config()
+        });
+        let samples = stereo_tone(1_000.0, 0.5, 0, 4_800);
+        let snapshot = processor
+            .process_block(&AudioBlock::fallback(&samples, 2, SampleRate::DEFAULT))
+            .unwrap();
+        assert!(snapshot.field.is_none());
+        assert!(
+            snapshot.points[1..]
+                .iter()
+                .all(|points| points.len() == window)
+        );
+    }
+
+    #[test]
+    fn follow_rises_and_falls_in_one_time_constant_at_any_step() {
+        let e = (-1.0_f32).exp();
+        let up = follow(0.0, 1.0, 0.03, 0.03, 0.3);
+        assert!((up - (1.0 - e)).abs() < 1e-6, "{up}");
+        let down = follow(1.0, 0.0, 0.3, 0.03, 0.3);
+        assert!((down - e).abs() < 1e-6, "{down}");
+        let halves = follow(follow(0.0, 1.0, 0.01, 0.03, 0.3), 1.0, 0.01, 0.03, 0.3);
+        assert!((halves - follow(0.0, 1.0, 0.02, 0.03, 0.3)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn field_loudness_is_the_window_against_its_last_8_s() {
+        const BLOCK: usize = 240;
+        let mut processor = StereometerProcessor::new(field_config());
+        let mut frame = 0;
+        let mut run = |processor: &mut StereometerProcessor, amplitude: f32, seconds: f32| {
+            let mut loudness = 0.0;
+            for _ in 0..(seconds * 48_000.0) as usize / BLOCK {
+                let samples = stereo_tone(100.0, amplitude, frame, BLOCK);
+                frame += BLOCK;
+                if let Some(snapshot) =
+                    processor.process_block(&AudioBlock::fallback(&samples, 2, SampleRate::DEFAULT))
+                {
+                    loudness = snapshot.field.unwrap().loudness;
+                }
+            }
+            loudness
+        };
+        // A steady tone is as loud as its own recent peak.
+        let loud = run(&mut processor, 0.5, 1.0);
+        assert!(loud > 0.97, "{loud}");
+        // Silence lets go over 300 ms, not at once.
+        let after_100_ms = run(&mut processor, 0.0, 0.1);
+        assert!((0.6..0.9).contains(&after_100_ms), "{after_100_ms}");
+        let settled = run(&mut processor, 0.0, 2.0);
+        assert!(settled < 1e-3, "{settled}");
+        // 20 dB below what was loud a moment ago reads quiet; after ~30 s it is the new loud.
+        let quieter = run(&mut processor, 0.05, 1.0);
+        assert!((0.08..0.15).contains(&quieter), "{quieter}");
+        let adapted = run(&mut processor, 0.05, 30.0);
+        assert!(adapted > 0.97, "{adapted}");
     }
 
     #[test]
