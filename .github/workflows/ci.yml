@@ -83,3 +83,30 @@ jobs:
         run: |
           cargo test --workspace --locked infra::pipewire::live_tests -- \
             --ignored --nocapture --test-threads=1
+
+  windows:
+    # The Windows build (WASAPI loopback, Direct3D 12): it shares the code but none of the
+    # Linux-only parts, so only CI compiles and tests it before a release.
+    runs-on: windows-2025
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.100"
+          components: clippy
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
+
+      - name: Lint
+        run: cargo clippy --workspace --locked --all-targets
+
+      - name: Test
+        run: cargo test --workspace --locked --all-targets

@@ -1,0 +1,31 @@
+# Maintainer: Tyler <code@tyler-void.dev>
+# kinda-mid began as a fork of OpenMeters by Maika Namuo (GPL-3.0-or-later).
+# The prebuilt x86_64 Linux tarball from the GitHub release (built on Ubuntu 24.04, glibc 2.39).
+# The release workflow sets pkgver, pkgrel and _tag, and fills sha256sums, on each release.
+
+pkgname=kinda-mid-bin
+_name=kinda-mid
+pkgver=0.1.0
+pkgrel=1
+_tag=v0.1.0
+pkgdesc="Audio meters that move with the music: an Easy Effects-style spectrum over a lava lamp (prebuilt)"
+arch=('x86_64')
+url="https://github.com/tyler-void/kinda-mid"
+license=('GPL-3.0-or-later')
+depends=('glibc' 'libgcc' 'pipewire' 'libpipewire' 'wayland' 'libxkbcommon' 'libxkbcommon-x11'
+         'libx11' 'libxcb' 'libxcursor' 'libxi' 'libglvnd' 'vulkan-icd-loader')
+optdepends=('vulkan-driver: Vulkan rendering (recommended; OpenGL is the fallback)')
+provides=('kinda-mid')
+conflicts=('kinda-mid' 'kinda-mid-git')
+options=('!strip' '!debug')
+source=("${url}/releases/download/${_tag}/${_name}-${pkgver}-x86_64-linux-gnu.tar.xz")
+sha256sums=('SKIP')
+
+package() {
+    cd "${_name}-${pkgver}-x86_64-linux-gnu"
+    install -Dm755 bin/kinda-mid -t "${pkgdir}/usr/bin/"
+    install -Dm644 share/applications/kinda-mid.desktop -t "${pkgdir}/usr/share/applications/"
+    install -Dm644 share/icons/hicolor/scalable/apps/kinda-mid.svg -t "${pkgdir}/usr/share/icons/hicolor/scalable/apps/"
+    install -Dm644 share/licenses/kinda-mid/* -t "${pkgdir}/usr/share/licenses/${pkgname}/"
+    install -Dm644 README.md share/doc/kinda-mid/copyright -t "${pkgdir}/usr/share/doc/${pkgname}/"
+}

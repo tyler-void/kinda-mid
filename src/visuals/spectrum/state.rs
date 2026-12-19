@@ -352,10 +352,8 @@ impl SpectrumState {
                     (min_f, max_f),
                     snap,
                     trace_db(&snap.traces[trace], weighting),
-                    &self.x_cache,
-                    &self.bin_octaves,
-                    db_range,
-                    lowest,
+                    (&self.x_cache, &self.bin_octaves),
+                    (db_range, lowest),
                 ),
             }
         }
@@ -758,16 +756,16 @@ fn trace_db(trace: &SpectrumTraceSnapshot, mode: SpectrumWeightingMode) -> &[f32
     }]
 }
 
+/// One point per bin. `columns` are the cached x positions and tilt octaves per bin;
+/// `(db_range, lowest)` the level scale and how far below its floor a point may sink.
 fn build_single_points_into(
     out: &mut Vec<[f32; 2]>,
     settings: &SpectrumSettings,
     range: (f32, f32),
     snap: &SpectrumSnapshot,
     db: &[f32],
-    x_cache: &[f32],
-    bin_octaves: &[f32],
-    db_range: (f32, f32),
-    lowest: f32,
+    (x_cache, bin_octaves): (&[f32], &[f32]),
+    (db_range, lowest): ((f32, f32), f32),
 ) {
     let bins = &snap.frequency_bins;
     let tilt = settings.tilt_db.get();
@@ -1888,10 +1886,8 @@ mod tests {
                 ..Default::default()
             },
             &[0.0, f32::NAN, -10.0, f32::INFINITY],
-            &[0.0, 0.5, 1.0],
-            &[0.0; 4],
-            (SpectrumSettings::default().floor_db.get(), MAX_DB),
-            0.0,
+            (&[0.0, 0.5, 1.0], &[0.0; 4]),
+            ((SpectrumSettings::default().floor_db.get(), MAX_DB), 0.0),
         );
 
         assert_eq!(points.len(), 2);

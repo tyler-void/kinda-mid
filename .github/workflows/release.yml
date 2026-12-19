@@ -34,6 +34,7 @@ jobs:
       display_version: ${{ steps.release.outputs.display_version }}
       tag: ${{ steps.release.outputs.tag }}
       commit: ${{ steps.release.outputs.commit }}
+      rust_toolchain: ${{ steps.release.outputs.rust_toolchain }}
 
     steps:
       - name: Install workflow prerequisites
@@ -277,8 +278,61 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  build-windows:
+    # After the Linux job has validated the tag, so a bad tag fails once.
     needs: build-and-package
+    runs-on: windows-2025
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      VERSION: ${{ needs.build-and-package.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ needs.build-and-package.outputs.commit }}
+          persist-credentials: false
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ needs.build-and-package.outputs.rust_toolchain }}
+          components: clippy
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+
+      - name: Lint
+        run: cargo clippy --workspace --locked --all-targets
+
+      - name: Test
+        run: cargo test --workspace --locked --all-targets
+
+      - name: Build and package the Windows zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+          $name = "kinda-mid-$env:VERSION-x86_64-pc-windows-msvc"
+          $stage = Join-Path dist $name
+          New-Item -ItemType Directory -Force -Path "$stage/licenses" | Out-Null
+          Copy-Item target/release/kinda-mid.exe $stage
+          Copy-Item README.md, LICENSE $stage
+          Copy-Item packaging/copyright, docs/licenses/iced_widget_pane_grid.md "$stage/licenses"
+          Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
+          Get-Item "dist/$name.zip" | Format-List Name, Length
+
+      - name: Upload the Windows zip
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-assets
+          path: dist/kinda-mid-${{ env.VERSION }}-x86_64-pc-windows-msvc.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [build-and-package, build-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -341,6 +395,12 @@ jobs:
           name: release-assets
           path: dist
 
+      - name: Download the Windows zip
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-assets
+          path: dist
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -355,18 +415,26 @@ jobs:
 
           dist_dir="${PWD}/dist"
           (cd "$dist_dir" && sha256sum --check SHA256SUMS)
+          # The Linux job's sums check out; now one SHA256SUMS for every asset, the zip included.
+          (cd "$dist_dir" && sha256sum \
+            kinda-mid-"${VERSION}"-*.tar.xz \
+            kinda-mid_"${VERSION}"-"${PACKAGE_RELEASE}"_*.deb \
+            kinda-mid-"${VERSION}"-"${PACKAGE_RELEASE}".*.rpm \
+            kinda-mid-"${VERSION}"-x86_64-pc-windows-msvc.zip > SHA256SUMS)
+          cat "${dist_dir}/SHA256SUMS"
 
           shopt -s nullglob
           assets=(
             "${dist_dir}"/kinda-mid-"${VERSION}"-*.tar.xz
             "${dist_dir}"/kinda-mid_"${VERSION}"-"${PACKAGE_RELEASE}"_*.deb
             "${dist_dir}"/kinda-mid-"${VERSION}"-"${PACKAGE_RELEASE}".*.rpm
+            "${dist_dir}"/kinda-mid-"${VERSION}"-x86_64-pc-windows-msvc.zip
             "${dist_dir}"/SHA256SUMS
           )
           shopt -u nullglob
 
-          if [ "${#assets[@]}" -ne 4 ]; then
-            echo "Expected 4 downloaded release artifacts in ${dist_dir}, found ${#assets[@]}." >&2
+          if [ "${#assets[@]}" -ne 5 ]; then
+            echo "Expected 5 downloaded release artifacts in ${dist_dir}, found ${#assets[@]}." >&2
             for asset in "${assets[@]}"; do
               echo "  ${asset}" >&2
             done
@@ -391,3 +459,95 @@ jobs:
             --verify-tag
           gh release upload "$TAG_NAME" "${assets[@]}"
           gh release edit "$TAG_NAME" --draft=false
+
+  aur:
+    # Points the AUR packages at the published release, test-builds kinda-mid-bin from it, and
+    # pushes all three to the AUR when the AUR_SSH_PRIVATE_KEY secret is set (without it, the
+    # job only validates). kinda-mid-git is pushed only when its PKGBUILD changes.
+    needs: [build-and-package, publish]
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:base-devel
+    env:
+      VERSION: ${{ needs.build-and-package.outputs.version }}
+      PACKAGE_RELEASE: ${{ needs.build-and-package.outputs.package_release }}
+      TAG_NAME: ${{ needs.build-and-package.outputs.tag }}
+      COMMIT: ${{ needs.build-and-package.outputs.commit }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      # The AUR's host keys, as published on https://aur.archlinux.org (checked 2026-12-19).
+      AUR_HOST_FINGERPRINTS: >-
+        SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4
+        SHA256:uTa/0PndEgPZTf76e1DFqXKJEXKsn7m9ivhLQtzGOCI
+        SHA256:5s5cIyReIfNNVGRFdDbe3hdYiI5OelHGpw2rOUud3Q8
+
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh pacman-contrib namcap
+
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ needs.build-and-package.outputs.commit }}
+          persist-credentials: false
+
+      - name: Update the PKGBUILDs to the release and test-build kinda-mid-bin
+        run: |
+          set -euo pipefail
+          # makepkg refuses to run as root.
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          pkgrel=$((PACKAGE_RELEASE + 1))
+          for pkg in kinda-mid kinda-mid-bin; do
+            dir="packaging/aur/${pkg}"
+            sed -i \
+              -e "s/^pkgver=.*/pkgver=${VERSION}/" \
+              -e "s/^pkgrel=.*/pkgrel=${pkgrel}/" \
+              -e "s/^_tag=.*/_tag=${TAG_NAME}/" \
+              "${dir}/PKGBUILD"
+          done
+          chown -R builder: packaging/aur
+          for pkg in kinda-mid kinda-mid-bin kinda-mid-git; do
+            dir="packaging/aur/${pkg}"
+            if [ "$pkg" != kinda-mid-git ]; then
+              su builder -c "cd '${dir}' && updpkgsums"
+            fi
+            su builder -c "cd '${dir}' && makepkg --printsrcinfo > .SRCINFO"
+            namcap "${dir}/PKGBUILD"
+          done
+          su builder -c "cd packaging/aur/kinda-mid && makepkg --verifysource"
+          su builder -c "cd packaging/aur/kinda-mid-bin && makepkg --syncdeps --noconfirm"
+          namcap packaging/aur/kinda-mid-bin/*.pkg.tar.zst
+          grep -H '^sha256sums' packaging/aur/kinda-mid*/PKGBUILD
+
+      - name: Push to the AUR
+        run: |
+          set -euo pipefail
+          if [ -z "${AUR_SSH_PRIVATE_KEY}" ]; then
+            echo "AUR_SSH_PRIVATE_KEY is not set: validated only, nothing pushed."
+            exit 0
+          fi
+          install -dm700 ~/.ssh
+          printf '%s\n' "${AUR_SSH_PRIVATE_KEY}" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,ecdsa,rsa aur.archlinux.org > ~/.ssh/known_hosts 2>/dev/null
+          # Trust the scanned keys only if every one matches a published fingerprint.
+          while read -r fingerprint; do
+            grep -qwF -- "$fingerprint" <<< "${AUR_HOST_FINGERPRINTS}" || {
+              echo "Unexpected AUR host key ${fingerprint}" >&2; exit 1; }
+          done < <(ssh-keygen -lf ~/.ssh/known_hosts | awk '{print $2}')
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git config --global user.name "Tyler"
+          git config --global user.email "code@tyler-void.dev"
+          for pkg in kinda-mid kinda-mid-bin kinda-mid-git; do
+            work="$(mktemp -d)"
+            git clone "ssh://aur@aur.archlinux.org/${pkg}.git" "$work"
+            cp "packaging/aur/${pkg}/PKGBUILD" "packaging/aur/${pkg}/.SRCINFO" "$work/"
+            git -C "$work" add PKGBUILD .SRCINFO
+            if git -C "$work" diff --cached --quiet; then
+              echo "${pkg}: unchanged on the AUR"
+              continue
+            fi
+            git -C "$work" commit -q -m "Update to ${TAG_NAME} (${COMMIT:0:7})"
+            git -C "$work" push origin HEAD:master
+            echo "${pkg}: pushed"
+          done

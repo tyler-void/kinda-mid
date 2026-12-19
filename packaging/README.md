@@ -3,8 +3,10 @@
 Mostly everything needed to produce distribution packages for
 kinda-mid is contained within this directory.
 
-Arch users are served by the AUR (`kinda-mid-git`), so `.pkg.tar.zst`
-is not built here.
+Windows gets a zip (`kinda-mid-<version>-x86_64-pc-windows-msvc.zip`) built by the
+release workflow. Arch users get the AUR packages in [`aur/`](aur/): `kinda-mid`
+(built from the release's source), `kinda-mid-bin` (the release tarball) and
+`kinda-mid-git` (`main`); the release workflow updates and publishes them.
 
 ## Requirements
 

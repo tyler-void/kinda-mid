@@ -1,0 +1,33 @@
+pkgbase = kinda-mid-git
+	pkgdesc = Audio meters that move with the music: an Easy Effects-style spectrum over a lava lamp (main branch)
+	pkgver = 0.1.0.r0.g0000000
+	pkgrel = 1
+	url = https://github.com/tyler-void/kinda-mid
+	arch = x86_64
+	license = GPL-3.0-or-later
+	makedepends = git
+	makedepends = cargo
+	makedepends = clang
+	makedepends = pkgconf
+	depends = glibc
+	depends = libgcc
+	depends = pipewire
+	depends = libpipewire
+	depends = wayland
+	depends = libxkbcommon
+	depends = libxkbcommon-x11
+	depends = libx11
+	depends = libxcb
+	depends = libxcursor
+	depends = libxi
+	depends = libglvnd
+	depends = vulkan-icd-loader
+	optdepends = vulkan-driver: Vulkan rendering (recommended; OpenGL is the fallback)
+	provides = kinda-mid
+	conflicts = kinda-mid
+	conflicts = kinda-mid-bin
+	options = !lto
+	source = kinda-mid::git+https://github.com/tyler-void/kinda-mid.git#branch=main
+	sha256sums = SKIP
+
+pkgname = kinda-mid-git

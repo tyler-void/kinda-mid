@@ -6,12 +6,13 @@ version_schema: semver
 release: ${RELEASE}
 section: sound
 priority: optional
-maintainer: Maika Namuo <httpworldview@gmail.com>
+maintainer: Tyler <code@tyler-void.dev>
 description: |
-  Fast and professional audio metering application for Linux.
-  LUFS/RMS/true-peak loudness, spectrogram with spectral reassignment,
-  spectrum analyzer, oscilloscope, stereometer, and waveform views.
-vendor: httpsworldview
+  Audio meters that move with the music.
+  An Easy Effects-style spectrum, an oscilloscope and a stereometer in one
+  window over a music-driven lava-lamp backdrop, plus OpenMeters' loudness,
+  spectrogram and waveform views. Began as a fork of OpenMeters by Maika Namuo.
+vendor: tyler-void
 homepage: https://github.com/tyler-void/kinda-mid
 license: GPL-3.0-or-later
 
@@ -58,7 +59,7 @@ overrides:
       - desktop-file-utils
 
 rpm:
-  summary: Fast audio metering for Linux
+  summary: Audio meters that move with the music
   compression: zstd
 
 contents:
