@@ -2,12 +2,14 @@
 // Copyright (C) 2026 Maika Namuo
 
 use super::bands::{BandFrame, BandProcessor, BandSettings};
+use super::styles::{Calm, CalmFrame, Segments, SegmentsFrame};
 use crate::dsp::{AudioBlock, SampleRate};
 use crate::util::audio::{
     Channel, MAX_DSP_BUFFER_LEN, RealFftPair, Seconds, mean_f32, smoothing_weight,
 };
 use crate::util::{Finite, lerp};
 use crate::visuals::Configurable;
+use crate::visuals::options::ScopeStyle;
 use rustfft::num_complex::Complex;
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
@@ -56,6 +58,8 @@ crate::macros::default_struct! {
         pub bass_window: Seconds = Seconds::must(0.08),
         pub mid_window: Seconds = Seconds::must(0.015),
         pub band_gain: bool = true,
+        // Classic (0.1), Calm or Segments; 3-band mode, when on, takes precedence.
+        pub style: ScopeStyle = ScopeStyle::Classic,
     }
 }
 
@@ -581,6 +585,10 @@ pub struct OscilloscopeSnapshot {
     pub samples_per_channel: usize,
     /// In 3-band mode, the three lanes instead of the traces above.
     pub bands: Option<BandFrame>,
+    /// The calm style's body line and hit, drawn with the traces above as its ghost.
+    pub calm: Option<CalmFrame>,
+    /// The segments style's three parts, instead of the traces above.
+    pub segments: Option<SegmentsFrame>,
 }
 
 // Index of the separate trigger source buffer and of the linked trigger.
@@ -594,6 +602,8 @@ pub struct OscilloscopeProcessor {
     buffers: [VecDeque<f32>; TRACE_COUNT + 1],
     triggers: [StableTrigger; TRACE_COUNT + 1],
     bands: Option<BandProcessor>,
+    calm: Calm,
+    segments: Segments,
 }
 
 impl OscilloscopeProcessor {
@@ -615,6 +625,9 @@ impl OscilloscopeProcessor {
 
         if self.config.bands {
             return self.process_bands(block);
+        }
+        if self.config.style == ScopeStyle::Segments {
+            return self.process_segments(block);
         }
         let trace_channels = [self.config.channel_1, self.config.channel_2];
         if trace_channels == [Channel::None; TRACE_COUNT] {
@@ -689,11 +702,37 @@ impl OscilloscopeProcessor {
             })?
         });
 
-        self.emit_snapshot(&captures, elapsed)
+        let mut snapshot = self.emit_snapshot(&captures, elapsed)?;
+        if self.config.style == ScopeStyle::Calm {
+            let trace =
+                &snapshot.samples[..snapshot.samples_per_channel.min(snapshot.samples.len())];
+            snapshot.calm = Some(self.calm.process(trace, sample_rate, elapsed));
+        }
+        Some(snapshot)
+    }
+
+    // The segments style: channel 1 split into its three parts, each at its own pace.
+    fn process_segments(&mut self, block: &AudioBlock<'_>) -> Option<OscilloscopeSnapshot> {
+        let channel = self.config.channel_1;
+        if channel == Channel::None {
+            return None;
+        }
+        let rate = self.config.sample_rate.hz();
+        let frame =
+            self.segments
+                .process(block.projected_frames(channel), rate, block.duration())?;
+        Some(OscilloscopeSnapshot {
+            elapsed: block.duration(),
+            epoch: self.epoch,
+            segments: Some(frame),
+            ..Default::default()
+        })
     }
 
     pub fn reset_audio(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
+        self.calm.reset();
+        self.segments.reset();
         self.buffers.iter_mut().for_each(VecDeque::clear);
         self.triggers.iter_mut().for_each(StableTrigger::unlock);
         if let Some(bands) = &mut self.bands {
@@ -763,6 +802,8 @@ impl OscilloscopeProcessor {
             samples: Arc::from(self.samples.as_slice()),
             samples_per_channel,
             bands: None,
+            calm: None,
+            segments: None,
         })
     }
 }

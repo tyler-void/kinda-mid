@@ -4,6 +4,7 @@
 use super::bands::{BANDS, BASS, BandFrame, MID, TREBLE};
 use super::processor::{OscilloscopeSnapshot, TRACE_COUNT};
 use super::render::{KEYLINE_WIDTH, OscilloscopeParams, Trace, TraceKind};
+use super::styles::{SEGMENT_EDGES, SegmentsFrame};
 use crate::persistence::settings::OscilloscopeSettings;
 use crate::util::{
     audio::{Channel, smoothing_weight},
@@ -189,6 +190,9 @@ impl OscilloscopeState {
         if let Some(frame) = &self.snapshot.bands {
             return self.band_params(frame, bounds);
         }
+        if let Some(frame) = &self.snapshot.segments {
+            return vec![self.params(0, bounds, segment_traces(frame))];
+        }
         let snapshot = &self.snapshot;
         let channels = snapshot.channels;
         let stacked = self.settings.stacked;
@@ -196,20 +200,42 @@ impl OscilloscopeState {
         let colors = self.palette.map(color_to_rgba);
         let trace = |channel: usize| {
             let start = channel * snapshot.samples_per_channel;
-            Trace {
-                samples: snapshot.samples[start..start + snapshot.samples_per_channel].into(),
-                color: colors[snapshot.slots[channel]],
-                kind: TraceKind::Wave,
-                keyline: true,
-            }
+            Trace::classic(
+                snapshot.samples[start..start + snapshot.samples_per_channel].into(),
+                colors[snapshot.slots[channel]],
+                TraceKind::Wave,
+            )
         };
         (0..lanes)
             .filter_map(|lane| {
-                let traces = if stacked {
+                let mut traces: Vec<Trace> = if stacked {
                     (0..channels).rev().map(trace).collect()
                 } else {
                     vec![trace(lane)]
                 };
+                // The calm style: 0.1's trace as a ghost that flashes on hits, the body over it.
+                if let (Some(calm), Some(first)) = (&snapshot.calm, traces.last().cloned()) {
+                    let ghost = CALM_GHOST.0 + (CALM_GHOST.1 - CALM_GHOST.0) * calm.hit;
+                    for trace in &mut traces {
+                        trace.color = rgba_scale_alpha(trace.color, ghost);
+                        trace.fill = 0.0;
+                        trace.keyline = false;
+                    }
+                    traces.push(Trace {
+                        width: Some(CALM_BODY_WIDTH),
+                        fill: CALM_BODY_FILL,
+                        ..Trace::classic(
+                            Arc::clone(&calm.body),
+                            [
+                                first.color[0],
+                                first.color[1],
+                                first.color[2],
+                                CALM_BODY_ALPHA,
+                            ],
+                            TraceKind::Wave,
+                        )
+                    });
+                }
                 Some(self.params(lane, lane_bounds(bounds, lanes, lane)?, traces))
             })
             .collect()
@@ -229,22 +255,23 @@ impl OscilloscopeState {
         let mut traces = Vec::new();
         if lane != TREBLE {
             traces.extend(self.ghosts[lane].iter().map(|ghost| Trace {
-                samples: Arc::clone(&ghost.samples),
-                color: rgba_scale_alpha(color, ghost_alpha(ghost.age, phosphor)),
-                kind: TraceKind::Wave,
                 keyline: false,
+                ..Trace::classic(
+                    Arc::clone(&ghost.samples),
+                    rgba_scale_alpha(color, ghost_alpha(ghost.age, phosphor)),
+                    TraceKind::Wave,
+                )
             }));
         }
-        traces.push(Trace {
-            samples: Arc::clone(&frame.lanes[lane]),
+        traces.push(Trace::classic(
+            Arc::clone(&frame.lanes[lane]),
             color,
-            kind: if lane == TREBLE {
+            if lane == TREBLE {
                 TraceKind::Envelope
             } else {
                 TraceKind::Wave
             },
-            keyline: true,
-        });
+        ));
         traces
     }
 
@@ -345,3 +372,69 @@ crate::visuals::visualization_widget!(
         }
     }
 );
+
+/// The calm style (docs/design/desk-deltas.md, CalmScope): 0.1's trace as a ghost at 16%, lifted
+/// to 78% by a hit; the body line 1.7 px at 95%, its fill at 13%.
+const CALM_GHOST: (f32, f32) = (0.16, 0.78);
+const CALM_BODY_WIDTH: f32 = 1.7;
+const CALM_BODY_ALPHA: f32 = 0.95;
+const CALM_BODY_FILL: f32 = 0.13;
+
+/// The segments style (docs/design/desk-deltas.md, BandScope): bass, mids and treble side by
+/// side, each under its own frequencies (the spectrum's log axis, 20 Hz-20 kHz: 250 Hz at
+/// 36.6%, 4 kHz at 76.7%), in Catppuccin Mocha peach, pink and mauve, each tapering to the
+/// baseline over 7% at its ends so the three join as one line, filled at 13%.
+const SEGMENT_COLORS: [[f32; 4]; 3] = [
+    [
+        0xFA as f32 / 255.0,
+        0xB3 as f32 / 255.0,
+        0x87 as f32 / 255.0,
+        0.92,
+    ],
+    [
+        0xF5 as f32 / 255.0,
+        0xC2 as f32 / 255.0,
+        0xE7 as f32 / 255.0,
+        0.95,
+    ],
+    [
+        0xCB as f32 / 255.0,
+        0xA6 as f32 / 255.0,
+        0xF7 as f32 / 255.0,
+        0.92,
+    ],
+];
+const SEGMENT_TAPER: f32 = 0.07;
+const SEGMENT_FILL: f32 = 0.13;
+
+fn log_x(hz: f32) -> f32 {
+    (hz / 20.0).ln() / 1000f32.ln()
+}
+
+fn segment_traces(frame: &SegmentsFrame) -> Vec<Trace> {
+    let (low, high) = SEGMENT_EDGES;
+    let edges = [0.0, log_x(low), log_x(high), 1.0];
+    frame
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(band, part)| {
+            let n = part.len().max(2);
+            let taper = |i: usize| {
+                let u = (i as f32 + 0.5) / n as f32;
+                let smooth = |t: f32| {
+                    let t = t.clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                };
+                smooth(u / SEGMENT_TAPER) * smooth((1.0 - u) / SEGMENT_TAPER)
+            };
+            let samples: Arc<[f32]> = part.iter().enumerate().map(|(i, v)| v * taper(i)).collect();
+            Trace {
+                fill: SEGMENT_FILL,
+                span: [edges[band], edges[band + 1]],
+                fade: Some(0.0),
+                ..Trace::classic(samples, SEGMENT_COLORS[band], TraceKind::Wave)
+            }
+        })
+        .collect()
+}

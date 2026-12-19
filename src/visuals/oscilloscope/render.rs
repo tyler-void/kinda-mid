@@ -11,7 +11,8 @@ use crate::visuals::render::common::{
     extend_faded_fill, extend_faded_line, extend_keyline, keyline_color, line_point_budget,
 };
 
-const FILL_ALPHA: f32 = 0.3;
+/// 0.1's fill under a trace, as a share of the trace's alpha.
+pub(in crate::visuals) const FILL_ALPHA: f32 = 0.3;
 /// The keyline under the trace, px in a 1440-px-tall window (docs/design/desk-deltas.md).
 pub(in crate::visuals) const KEYLINE_WIDTH: f32 = 4.5;
 // The share of the width, at each end, over which the trace fades out.
@@ -35,6 +36,30 @@ pub struct Trace {
     pub kind: TraceKind,
     /// Whether this trace gets the keyline (when one is on): the live traces, not phosphor ghosts.
     pub keyline: bool,
+    /// The stroke (px), or `None` for the panel's line width.
+    pub width: Option<f32>,
+    /// The fill under it, as a share of its alpha (0.1: `FILL_ALPHA`).
+    pub fill: f32,
+    /// The share of the lane's width it spans, left to right (0.1: all of it).
+    pub span: [f32; 2],
+    /// How much of its width fades out at each end, or `None` for its kind's.
+    pub fade: Option<f32>,
+}
+
+impl Trace {
+    /// A trace drawn as 0.1 draws one.
+    pub fn classic(samples: Arc<[f32]>, color: [f32; 4], kind: TraceKind) -> Self {
+        Self {
+            samples,
+            color,
+            kind,
+            width: None,
+            fill: FILL_ALPHA,
+            span: [0.0, 1.0],
+            fade: None,
+            keyline: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -64,11 +89,15 @@ impl OscilloscopeParams {
             if count < 2 {
                 continue;
             }
-            let step = bounds.width.max(1.0) / (count - 1) as f32;
+            let left = bounds.x + trace.span[0] * bounds.width;
+            let width = (trace.span[1] - trace.span[0]) * bounds.width;
+            let step = width.max(1.0) / (count - 1) as f32;
             let (baseline, fade) = match trace.kind {
                 TraceKind::Wave => (amplitude_y(lane, 0.0), END_FADE),
                 TraceKind::Envelope => (lane.y + lane.height, ENVELOPE_FADE),
             };
+            let fade = trace.fade.unwrap_or(fade);
+            let stroke_width = trace.width.unwrap_or(stroke_width);
             let y_of = |sample: f32| match trace.kind {
                 TraceKind::Wave => amplitude_y(lane, sample.clamp(-1.0, 1.0)),
                 TraceKind::Envelope => baseline - sample.clamp(0.0, 1.0) * lane.height,
@@ -80,9 +109,9 @@ impl OscilloscopeParams {
                     .iter()
                     .enumerate()
                     .filter(|(_, sample)| sample.is_finite())
-                    .map(|(i, &sample)| (bounds.x + i as f32 * step, y_of(sample))),
+                    .map(|(i, &sample)| (left + i as f32 * step, y_of(sample))),
             );
-            decimate_line(positions, line_point_budget(bounds.width));
+            decimate_line(positions, line_point_budget(width));
 
             // The trace dissolves at both ends instead of stopping at the pane's edge. Its fill
             // first, then its keyline, then the trace on top.
@@ -91,7 +120,7 @@ impl OscilloscopeParams {
                 positions,
                 baseline,
                 [
-                    rgba_scale_alpha(trace.color, FILL_ALPHA),
+                    rgba_scale_alpha(trace.color, trace.fill),
                     rgba_scale_alpha(trace.color, 0.0),
                 ],
                 clip,
@@ -159,12 +188,11 @@ mod tests {
         let params = OscilloscopeParams {
             geometry: crate::visuals::GeometryKey::new(),
             bounds,
-            traces: vec![Trace {
-                samples: (0..4096).map(|i| [1.0, -1.0][i % 2]).collect(),
-                color: [1.0; 4],
-                kind: TraceKind::Wave,
-                keyline: false,
-            }],
+            traces: vec![Trace::classic(
+                (0..4096).map(|i| [1.0, -1.0][i % 2]).collect(),
+                [1.0; 4],
+                TraceKind::Wave,
+            )],
             line_width: 1.0,
             keyline: None,
         };

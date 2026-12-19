@@ -5,7 +5,7 @@ use super::{fmt_ms, set, settings_messages, settings_pane, settings_view};
 use crate::persistence::settings::OscilloscopeSettings;
 use crate::ui::widgets::{SliderRange, pick, toggle};
 use crate::util::audio::Channel;
-use crate::visuals::options::BandLayout;
+use crate::visuals::options::{BandLayout, ScopeStyle};
 use crate::visuals::oscilloscope::processor::{DEFAULT_STABLE_CYCLES, TriggerMode};
 use std::fmt;
 
@@ -66,6 +66,7 @@ settings_messages!(pane, settings, value {
     Keyline(bool) => set(&mut settings.keyline, value);
     Bands(bool) => set(&mut settings.bands, value);
     Layout(BandLayout) => set(&mut settings.band_layout, value);
+    Style(ScopeStyle) => set(&mut settings.style, value);
     CrossoverLow(f32) => settings.crossover_low.set(value);
     CrossoverHigh(f32) => settings.crossover_high.set(value);
     BassWindow(f32) => settings.bass_window.set(value);
@@ -133,6 +134,7 @@ settings_view! {
         ));
     );
     "Display" => form!(
+        (!settings.bands).then(|| pick("Style", ScopeStyle::ALL, settings.style, Style));
         toggle("Stacked", settings.stacked, Stacked);
         slider!("Line width", settings.line_width.get(), LINE_WIDTH_RANGE, LineWidth, "{:.1} px");
         toggle("Keyline", settings.keyline, Keyline);

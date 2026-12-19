@@ -9,7 +9,7 @@ use crate::util::audio::{
 };
 use crate::visuals::options::{
     BandLayout, BarGap, CorrelationMeterMode, CorrelationMeterSide, DotRadius, EighthTurns,
-    MeterMode, PeakLabelMode, PianoRollOverlay, ScrollSpeed, SpectrumDisplayMode,
+    MeterMode, PeakLabelMode, PianoRollOverlay, ScopeStyle, ScrollSpeed, SpectrumDisplayMode,
     SpectrumWeightingMode, StereometerMode, StereometerScale, WaveformColorMode,
     WaveformHistoryMode,
 };
@@ -202,6 +202,8 @@ visual_settings!(OscilloscopeSettings from OscilloscopeConfig {
     channel_1: Channel, channel_2: Channel,
     bands: bool, crossover_low: Finite, crossover_high: Finite,
     bass_window: Seconds, mid_window: Seconds, band_gain: bool,
+    // Classic (0.1), Calm (CalmScope) or Segments (BandScope): docs/design/desk-deltas.md.
+    style: ScopeStyle,
 } extra {
     persistence_time_constant: Seconds = Seconds::must(0.0),
     stacked: bool = false,
