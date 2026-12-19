@@ -125,6 +125,8 @@ pub(crate) struct Frame {
     pub(crate) energy: [f32; 3],
     pub(crate) strings: [f32; MID_DETAIL],
     pub(crate) mouth: [f32; 2],
+    /// The mids' first and second formant levels (0..1) the mouth follows.
+    pub(crate) formants: [f32; 2],
 }
 
 /// The mean of the mid detail over `band` (Hz); the detail spans 250 Hz-4 kHz, log-spaced.
@@ -185,6 +187,7 @@ impl HaloState {
             energy: self.energy,
             strings: self.strings.map(|string| string.bend),
             mouth: self.mouth.map(|spring| spring.bend),
+            formants: [first, second],
         }
     }
 }

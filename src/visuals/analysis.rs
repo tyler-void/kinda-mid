@@ -9,17 +9,22 @@ use super::Configurable;
 use super::envelopes::{ATTACK_S, ONSET_RELEASE_S, RELEASE_S};
 use super::halo::HaloState;
 use super::onset::{Onset, OnsetDetector};
+use super::oscilloscope::processor::OscilloscopeProcessor;
 use super::spectrum::processor::SpectrumProcessor;
 use super::spectrum::state::{MID_DETAIL, SpectrumState};
 use super::stereo_bands::{GATE_DBFS, StereoBands};
 use crate::domain::visuals::VisualKind;
 use crate::dsp::{AudioBlock, AudioFormat, SampleRate};
-use crate::persistence::settings::{SettingsHandle, SpectrumSettings, VisualConfig};
+use crate::persistence::settings::{
+    OscilloscopeSettings, SettingsHandle, SpectrumSettings, VisualConfig,
+};
 use std::io::{self, Write};
 use std::path::Path;
 
 /// The most spectrum points one record holds; a frame with more is resampled to this many.
 pub const MAX_POINTS: usize = 512;
+/// Points per oscilloscope band lane in a record.
+pub const LANE_POINTS: usize = 1024;
 
 /// What to analyse with.
 pub struct Options<'a> {
@@ -48,12 +53,15 @@ const FIELDS: &[(&str, usize)] = &[
     ("halo_energy", 3),
     ("halo_mouth", 2),
     ("halo_strings", MID_DETAIL),
+    ("formants", 2),
     ("onset", 1),
     ("pan", 3),
     ("width", 3),
     ("level_db", 3),
     ("points_len", 1),
     ("points", 2 * MAX_POINTS),
+    ("band_gains", 3),
+    ("band_lanes", 3 * LANE_POINTS),
 ];
 
 /// Runs the analysis over interleaved stereo `samples` at `sample_rate`.
@@ -61,13 +69,21 @@ const FIELDS: &[(&str, usize)] = &[
 /// Record `i` is the state a video frame at `i / fps` s shows: everything heard before that
 /// moment has been processed, and the backdrop has advanced by 1/fps since the record before.
 pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Analysis {
-    let spectrum_settings = load_spectrum_settings(options.settings_dir);
+    let (spectrum_settings, oscilloscope_settings) = load_settings(options.settings_dir);
     let mut processor = SpectrumProcessor::new(Default::default());
     let mut config = processor.config();
     spectrum_settings.apply_to(&mut config);
     processor.update_config(config);
     let mut spectrum = SpectrumState::default();
     spectrum.update_view_settings(&spectrum_settings, processor.snapshot());
+    // The oscilloscope as configured, but always in 3-band mode: its lanes are what is exported.
+    let mut oscilloscope = OscilloscopeProcessor::new(Default::default());
+    let mut scope_config = oscilloscope.config();
+    oscilloscope_settings.apply_to(&mut scope_config);
+    scope_config.bands = true;
+    oscilloscope.update_config(scope_config);
+    let mut band_gains = [1.0f32; 3];
+    let mut band_lanes = vec![0.0f32; 3 * LANE_POINTS];
     let mut halo = HaloState::default();
     let rate = sample_rate as f32;
     let mut onsets_detector = OnsetDetector::new(rate);
@@ -100,6 +116,7 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
         records.extend(frame.energy);
         records.extend(frame.mouth);
         records.extend(frame.strings);
+        records.extend(frame.formants);
         records.push(onsets_detector.envelope());
         records.extend(placement.pan);
         records.extend(placement.width);
@@ -107,7 +124,10 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
         let points = resample(spectrum.points_for_analysis(), MAX_POINTS);
         records.push(points.len() as f32);
         records.extend(points.iter().flatten());
-        records.resize(start + record_len, 0.0);
+        records.resize(start + record_len - 3 - 3 * LANE_POINTS, 0.0);
+        records.extend(band_gains);
+        records.extend_from_slice(&band_lanes);
+        debug_assert_eq!(records.len(), start + record_len);
 
         // Then the audio up to the next frame.
         let end = (((i + 1) as f64 * per_frame).round() as usize).min(frames_total);
@@ -117,6 +137,15 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
         if let Some(snapshot) = processor.process_block(&audio) {
             snapshot_dts.push(snapshot.elapsed);
             spectrum.apply_snapshot(snapshot);
+        }
+        if let Some(bands) = oscilloscope
+            .process_block(&audio)
+            .and_then(|snap| snap.bands)
+        {
+            band_gains = bands.gains;
+            for (lane, out) in bands.lanes.iter().zip(band_lanes.chunks_mut(LANE_POINTS)) {
+                resample_into(lane, out);
+            }
         }
         onsets_detector.process(
             block
@@ -159,7 +188,12 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
             "note": "the spectrum state eases per snapshot on snapshot.elapsed (audio time, whole hops), as live; one snapshot per video frame here",
         },
         "envelopes": {"attack_s": ATTACK_S, "release_s": RELEASE_S, "onset_release_s": ONSET_RELEASE_S},
-        "halo": "HaloState::advance(1/fps) per record, from the spectrum's voices and mid detail at that moment",
+        "halo": "HaloState::advance(1/fps) per record, from the spectrum's voices and mid detail at that moment; halo_energy is the bass/mid/treble envelope family, formants the F1 (300-1000 Hz) and F2 (1-3 kHz) levels the mouth follows",
+        "oscilloscope": {
+            "settings": serde_json::to_value(oscilloscope_settings).unwrap_or_default(),
+            "bands": "forced on: band_lanes are the three lanes the app draws, split by LR4 crossovers as configured: bass and mid are waveforms (-1..1, triggered windows), treble an envelope of slice maxima (0..1, oldest first); each resampled to lane_points, with the automatic gain already applied, as drawn; band_gains the automatic gains shown in the label; held between snapshots",
+            "lane_points": LANE_POINTS,
+        },
         "onset": OnsetDetector::describe(),
         "onset_latency_s": onsets_detector.latency_s(),
         "onsets": onsets.iter().map(|o| [o.at, o.strength]).collect::<Vec<_>>(),
@@ -192,15 +226,37 @@ impl Analysis {
     }
 }
 
-fn load_spectrum_settings(dir: Option<&Path>) -> SpectrumSettings {
+fn load_settings(dir: Option<&Path>) -> (SpectrumSettings, OscilloscopeSettings) {
     let Some(dir) = dir else {
-        return SpectrumSettings::default();
+        return Default::default();
     };
     let handle = SettingsHandle::load_from(dir);
     let settings = handle.borrow();
-    match settings.data.visuals.config(VisualKind::Spectrum) {
+    let visuals = &settings.data.visuals;
+    let spectrum = match visuals.config(VisualKind::Spectrum) {
         VisualConfig::Spectrum(spectrum) => spectrum,
         _ => SpectrumSettings::default(),
+    };
+    let oscilloscope = match visuals.config(VisualKind::Oscilloscope) {
+        VisualConfig::Oscilloscope(oscilloscope) => oscilloscope,
+        _ => OscilloscopeSettings::default(),
+    };
+    (spectrum, oscilloscope)
+}
+
+// `lane` stretched or squeezed onto `out` by linear interpolation.
+fn resample_into(lane: &[f32], out: &mut [f32]) {
+    match lane.len() {
+        0 => out.fill(0.0),
+        1 => out.fill(lane[0]),
+        n => {
+            let last = out.len().saturating_sub(1).max(1) as f32;
+            for (k, value) in out.iter_mut().enumerate() {
+                let x = k as f32 / last * (n - 1) as f32;
+                let i = (x as usize).min(n - 2);
+                *value = lane[i] + (lane[i + 1] - lane[i]) * (x - i as f32);
+            }
+        }
     }
 }
 

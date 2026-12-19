@@ -1,11 +1,14 @@
 """Save Live Zero's picked beats and downbeats (512-frame window, one pass per frame) for song
 excerpts, as the reference other detectors are compared with. Writes results/lz_<n>.json.
 
-    uv run python lzbeats.py SONG [SONG ...] [--from 60 --seconds 30]
+    uv run python lzbeats.py SONG [SONG ...] [--from 60 --seconds 30] [--out DIR]
+
+Times in the output are seconds from --from.
 """
 
 import argparse
 import json
+import pathlib
 
 import onnxruntime as ort
 
@@ -18,12 +21,13 @@ def main():
     parser.add_argument("songs", nargs="+")
     parser.add_argument("--from", dest="start", type=float, default=60.0)
     parser.add_argument("--seconds", type=float, default=30.0)
+    parser.add_argument("--out", default=str(common.HERE / "results"), help="folder for lz_<n>.json")
     args = parser.parse_args()
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4
     session = ort.InferenceSession(str(common.HERE / "live_zero.onnx"), options, providers=["CPUExecutionProvider"])
     run = lambda window: session.run(None, {"logmel": window})
-    out = common.HERE / "results"
+    out = pathlib.Path(args.out)
     out.mkdir(exist_ok=True)
     for i, song in enumerate(args.songs):
         signal = common.resampled(song)

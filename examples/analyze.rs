@@ -3,8 +3,8 @@
 //! Analyses a recording with kinda-mid's own DSP, one record per video frame, for the desk-mode
 //! prototypes (proto/desk/). The audio comes in as raw interleaved stereo f32, for example:
 //!
-//!     ffmpeg -i SONG -ss 88 -t 20 -ac 2 -ar 48000 -f f32le excerpt.f32
-//!     cargo run --release --example analyze -- excerpt.f32 out/excerpt [--fps 60] [--settings DIR]
+//!     ffmpeg -i SONG -ss 88 -t 20 -ac 2 -ar 48000 -f f32le excerpt.pcm
+//!     cargo run --release --example analyze -- excerpt.pcm out/excerpt [--fps 60] [--settings DIR]
 //!
 //! It writes out/excerpt.f32 (the records) and out/excerpt.json (their layout and constants).
 
@@ -27,6 +27,10 @@ fn main() -> ExitCode {
         eprintln!("usage: analyze INPUT.f32 OUT_STEM [--fps 60] [--rate 48000] [--settings DIR]");
         return ExitCode::FAILURE;
     };
+    if stem.with_extension("f32") == *input {
+        eprintln!("{}: the output would overwrite the input", input.display());
+        return ExitCode::FAILURE;
+    }
     let bytes = match std::fs::read(input) {
         Ok(bytes) => bytes,
         Err(err) => {
