@@ -18,6 +18,7 @@ use crate::dsp::{AudioBlock, AudioFormat, SampleRate};
 use crate::persistence::settings::{
     OscilloscopeSettings, SettingsHandle, SpectrumSettings, VisualConfig,
 };
+use crate::util::audio::smoothing_weight;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -62,6 +63,7 @@ const FIELDS: &[(&str, usize)] = &[
     ("points", 2 * MAX_POINTS),
     ("band_gains", 3),
     ("band_lanes", 3 * LANE_POINTS),
+    ("scope", LANE_POINTS),
 ];
 
 /// Runs the analysis over interleaved stereo `samples` at `sample_rate`.
@@ -82,6 +84,16 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
     oscilloscope_settings.apply_to(&mut scope_config);
     scope_config.bands = true;
     oscilloscope.update_config(scope_config);
+    // And as the settings draw it with bands off: one trace (the first channel), the one most
+    // configurations show, blended by its persistence as the state does.
+    let mut plain = OscilloscopeProcessor::new(Default::default());
+    let mut plain_config = plain.config();
+    oscilloscope_settings.apply_to(&mut plain_config);
+    plain_config.bands = false;
+    plain.update_config(plain_config);
+    let persistence = oscilloscope_settings.persistence_time_constant.get();
+    let mut scope = vec![0.0f32; LANE_POINTS];
+    let mut incoming = vec![0.0f32; LANE_POINTS];
     let mut band_gains = [1.0f32; 3];
     let mut band_lanes = vec![0.0f32; 3 * LANE_POINTS];
     let mut halo = HaloState::default();
@@ -124,9 +136,10 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
         let points = resample(spectrum.points_for_analysis(), MAX_POINTS);
         records.push(points.len() as f32);
         records.extend(points.iter().flatten());
-        records.resize(start + record_len - 3 - 3 * LANE_POINTS, 0.0);
+        records.resize(start + record_len - 3 - 4 * LANE_POINTS, 0.0);
         records.extend(band_gains);
         records.extend_from_slice(&band_lanes);
+        records.extend_from_slice(&scope);
         debug_assert_eq!(records.len(), start + record_len);
 
         // Then the audio up to the next frame.
@@ -145,6 +158,16 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
             band_gains = bands.gains;
             for (lane, out) in bands.lanes.iter().zip(band_lanes.chunks_mut(LANE_POINTS)) {
                 resample_into(lane, out);
+            }
+        }
+        if let Some(snap) = plain.process_block(&audio) {
+            let trace = &snap.samples[..snap.samples_per_channel.min(snap.samples.len())];
+            if !trace.is_empty() {
+                resample_into(trace, &mut incoming);
+                let weight = smoothing_weight(snap.elapsed, persistence);
+                for (shown, &new) in scope.iter_mut().zip(&incoming) {
+                    *shown += (new - *shown) * weight;
+                }
             }
         }
         onsets_detector.process(
@@ -193,6 +216,7 @@ pub fn analyze(samples: &[f32], sample_rate: u32, options: &Options<'_>) -> Anal
             "settings": serde_json::to_value(oscilloscope_settings).unwrap_or_default(),
             "bands": "forced on: band_lanes are the three lanes the app draws, split by LR4 crossovers as configured: bass and mid are waveforms (-1..1, triggered windows), treble an envelope of slice maxima (0..1, oldest first); each resampled to lane_points, with the automatic gain already applied, as drawn; band_gains the automatic gains shown in the label; held between snapshots",
             "lane_points": LANE_POINTS,
+            "scope": "the single trace the settings draw with bands off (first channel, as configured: segment, trigger, channel), resampled to lane_points and blended by persistence_time_constant as the state does",
         },
         "onset": OnsetDetector::describe(),
         "onset_latency_s": onsets_detector.latency_s(),
