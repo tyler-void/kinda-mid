@@ -4,6 +4,7 @@
 use super::processor::{
     SpectrumSnapshot, SpectrumTraceSnapshot, a_weight, tilt_octaves, tilt_span, trace_slots,
 };
+use super::render;
 use super::render::{
     RAMP_SIZE, SpectrumParams, cartesian_to_normalized, interpolate, normalized_to_cartesian,
 };
@@ -16,7 +17,10 @@ use crate::visuals::palettes::{
     self,
     spectrum::{SIZE as PALETTE_SIZE, slot},
 };
-use crate::visuals::render::common::{QuarterTurn, fill_rect, fill_vertical_gradient, paragraph};
+use crate::visuals::render::common::{
+    KEYLINE_REFERENCE_HEIGHT, QuarterTurn, fill_rect, fill_vertical_gradient, keyline_width,
+    paragraph,
+};
 use crate::visuals::render::readout::{self, Inspect, Readout};
 use iced::advanced::Renderer as _;
 use iced::advanced::graphics::text::Paragraph;
@@ -82,6 +86,8 @@ crate::macros::default_struct! {
         // The share of the widget's height the plot fills; below its floor the curve may keep
         // falling (the stacked layout lets it sink behind the row beneath).
         plot_fraction: f32 = 1.0,
+        // The height of the window this visual is in (the keyline scales with it).
+        window_height: f32 = KEYLINE_REFERENCE_HEIGHT,
         // Bass, mid and treble levels for the backdrop, 0..1 on the displayed level scale.
         voices: [f32; 3] = [0.0; 3],
         // The mids in fine detail for the backdrop's strings, low to high, 0..1 like `voices`.
@@ -153,6 +159,14 @@ impl SpectrumState {
 
     /// Lets the curve sink below the plot's floor into the lower `below` share of the widget,
     /// instead of resting on the floor; 0 keeps the plot filling the widget.
+    /// The height of the window this visual is drawn in.
+    pub(crate) fn set_window_height(&mut self, height: f32) {
+        if (height - self.window_height).abs() > 0.5 {
+            self.window_height = height;
+            self.geometry.invalidate();
+        }
+    }
+
     pub(crate) fn set_overflow(&mut self, below: f32) {
         let fraction = (1.0 - below).clamp(0.2, 1.0);
         if (fraction - self.plot_fraction).abs() > f32::EPSILON {
@@ -638,6 +652,9 @@ impl SpectrumState {
             bar_count: settings.bar_count,
             bar_gap: settings.bar_gap.get(),
             line_width: settings.line_width.get().clamp(LINE_WIDTH.0, LINE_WIDTH.1),
+            keyline: settings
+                .keyline
+                .then(|| keyline_width(render::KEYLINE_WIDTH, self.window_height)),
             plot_fraction: self.plot_fraction,
         })
     }

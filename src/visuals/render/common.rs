@@ -438,18 +438,37 @@ pub fn extend_filled_line_faded(
     clip: ClipTransform,
     fade: f32,
 ) {
-    let (Some(&(left, _)), Some(&(right, _))) = (pts.first(), pts.last()) else {
-        return;
+    extend_faded_fill(out, pts, baseline, fill, clip, fade);
+    extend_faded_line(out, pts, stroke, line, clip, fade);
+}
+
+/// The alpha weight at `x` of a trace spanning `pts` whose ends fade over `fade` of its width:
+/// 0 at either end, 1 inside.
+fn end_fade(pts: &[(f32, f32)], fade: f32) -> impl Fn(f32) -> f32 {
+    let (left, right) = match (pts.first(), pts.last()) {
+        (Some(&(a, _)), Some(&(b, _))) => (a.min(b), a.max(b)),
+        _ => (0.0, 0.0),
     };
     let span = (right - left).max(1.0) * fade;
-    let weight = |x: f32| {
+    move |x: f32| {
         if fade <= 0.0 {
             1.0
         } else {
             ((x - left).min(right - x) / span).clamp(0.0, 1.0)
         }
-    };
-    let scaled = |color: [f32; 4], x: f32| crate::util::color::rgba_scale_alpha(color, weight(x));
+    }
+}
+
+/// The fill under a trace, from the trace to `baseline`, its ends faded as `extend_faded_line`.
+pub fn extend_faded_fill(
+    out: &mut Vec<SdfInstance>,
+    pts: &[(f32, f32)],
+    baseline: f32,
+    fill: [[f32; 4]; 2],
+    clip: ClipTransform,
+    fade: f32,
+) {
+    let weight = end_fade(pts, fade);
     // Each end of a fill segment takes its own fade weight, so a long flat segment fades
     // smoothly instead of in steps (one weight per segment drew hard-edged blocks).
     let mut push_fill = |p0: (f32, f32), p1: (f32, f32)| {
@@ -473,6 +492,19 @@ pub fn extend_filled_line_faded(
             push_fill(p0, p1);
         }
     }
+}
+
+/// The trace itself: one anti-aliased segment per pair of points, its ends faded.
+pub fn extend_faded_line(
+    out: &mut Vec<SdfInstance>,
+    pts: &[(f32, f32)],
+    stroke: f32,
+    line: [f32; 4],
+    clip: ClipTransform,
+    fade: f32,
+) {
+    let weight = end_fade(pts, fade);
+    let scaled = |color: [f32; 4], x: f32| crate::util::color::rgba_scale_alpha(color, weight(x));
     let width = stroke.max(0.1);
     for &[p0, p1] in pts.array_windows() {
         let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
@@ -480,6 +512,238 @@ pub fn extend_filled_line_faded(
             let colors = [scaled(line, p0.0), scaled(line, p1.0)];
             out.push(line_instance(p0, p1, colors[0], colors[1], width, clip));
         }
+    }
+}
+
+/// The keyline's alpha: a crust shadow under a line keeps it readable over a bright light.
+pub const KEYLINE_ALPHA: f32 = 0.55;
+/// Keyline widths are given for a window this tall, and scale with the window's height.
+pub const KEYLINE_REFERENCE_HEIGHT: f32 = 1440.0;
+// How far a keyline span's top and bottom ends feather out (px): the quads that draw it have
+// no anti-aliasing of their own, and a hard-stepped shadow edge shows, on video above all.
+const KEYLINE_FEATHER: f32 = 1.0;
+
+/// The keyline's colour: the backdrop's own ground (Catppuccin Mocha crust) at `KEYLINE_ALPHA`.
+pub fn keyline_color() -> [f32; 4] {
+    // The ground is opaque, so scaling its alpha sets it.
+    crate::util::color::rgba_scale_alpha(
+        crate::util::color::color_to_rgba(crate::visuals::halo::GROUND),
+        KEYLINE_ALPHA,
+    )
+}
+
+/// A keyline `reference` px wide in a 1440-px-tall window, for a window `window_height` tall.
+pub fn keyline_width(reference: f32, window_height: f32) -> f32 {
+    reference * window_height.max(1.0) / KEYLINE_REFERENCE_HEIGHT
+}
+
+/// A shadow `width` wide under a path that runs along x (either way), drawn as the union of
+/// its stroke: one span per pixel column, from the path's lowest point within `width / 2` of
+/// the column to its highest, with round ends. Each pixel is covered once, so `color`'s alpha
+/// holds where a stroke of one quad per segment would compound: under a trace drawn as each
+/// column's extremes, those quads stack several deep. The span's ends feather over a pixel;
+/// its alpha follows the trace's end fade. `spans` is scratch space.
+#[allow(clippy::too_many_arguments)]
+pub fn extend_keyline(
+    out: &mut Vec<SdfInstance>,
+    spans: &mut Vec<f32>,
+    pts: &[(f32, f32)],
+    width: f32,
+    color: [f32; 4],
+    clip: ClipTransform,
+    fade: f32,
+) {
+    let Some((left, columns)) = keyline_spans(pts, width, spans) else {
+        return;
+    };
+    let weight = end_fade(pts, fade);
+    let half = KEYLINE_FEATHER * 0.5;
+    for (c, &[top, bottom]) in spans[2 * columns..].as_chunks::<2>().0.iter().enumerate() {
+        let x0 = left + c as f32;
+        let alpha = color[3] * weight(x0 + 0.5);
+        if top.is_nan() || alpha <= 0.0 {
+            continue;
+        }
+        let x1 = x0 + 1.0;
+        let solid = [color[0], color[1], color[2], alpha];
+        let clear = [color[0], color[1], color[2], 0.0];
+        out.push(gradient_quad_instance(
+            x0,
+            top - half,
+            x1,
+            top + half,
+            clip,
+            clear,
+            solid,
+        ));
+        if bottom - half > top + half {
+            out.push(quad_instance(
+                x0,
+                top + half,
+                x1,
+                bottom - half,
+                clip,
+                solid,
+            ));
+        }
+        out.push(gradient_quad_instance(
+            x0,
+            bottom - half,
+            x1,
+            bottom + half,
+            clip,
+            solid,
+            clear,
+        ));
+    }
+}
+
+/// The keyline's spans: per pixel column from the path's leftmost x, the top and bottom of the
+/// stroke's union. Fills `spans` with each column's path extremes, then the union's (top,
+/// bottom) pairs after them (NaN where the path never comes within reach); returns the first
+/// column's x and the number of columns.
+fn keyline_spans(pts: &[(f32, f32)], width: f32, spans: &mut Vec<f32>) -> Option<(f32, usize)> {
+    let (&(a, _), &(b, _)) = (pts.first()?, pts.last()?);
+    let (left, right) = (a.min(b), a.max(b));
+    if right - left < 1e-3 || width <= 0.0 {
+        return None;
+    }
+    let columns = (right - left).ceil() as usize;
+    let column = |x: f32| ((x - left).floor().max(0.0) as usize).min(columns - 1);
+    spans.clear();
+    spans.resize(4 * columns, f32::NAN);
+    // Each column's lowest and highest y (screen y grows downward), interleaved.
+    let mut extend = |c: usize, y: f32| {
+        let (lo, hi) = (spans[2 * c], spans[2 * c + 1]);
+        spans[2 * c] = if lo.is_nan() { y } else { lo.min(y) };
+        spans[2 * c + 1] = if hi.is_nan() { y } else { hi.max(y) };
+    };
+    for &[p, q] in pts.array_windows() {
+        let ((x0, y0), (x1, y1)) = if p.0 <= q.0 { (p, q) } else { (q, p) };
+        if !(y0.is_finite() && y1.is_finite()) {
+            continue;
+        }
+        for c in column(x0)..=column(x1) {
+            if x1 > x0 {
+                let at = |x: f32| y0 + (y1 - y0) * ((x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+                extend(c, at(x0.max(left + c as f32)));
+                extend(c, at(x1.min(left + c as f32 + 1.0)));
+            } else {
+                extend(c, y0);
+                extend(c, y1);
+            }
+        }
+    }
+    // The union: a disc of `radius` swept along the path, measured between column centres.
+    let radius = width * 0.5;
+    let reach = radius.floor() as usize;
+    for c in 0..columns {
+        let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+        for n in c.saturating_sub(reach)..=(c + reach).min(columns - 1) {
+            let (lo, hi) = (spans[2 * n], spans[2 * n + 1]);
+            if lo.is_nan() {
+                continue;
+            }
+            let dx = n.abs_diff(c) as f32;
+            let rise = (radius * radius - dx * dx).max(0.0).sqrt();
+            top = top.min(lo - rise);
+            bottom = bottom.max(hi + rise);
+        }
+        if top.is_finite() {
+            spans[2 * columns + 2 * c] = top;
+            spans[2 * columns + 2 * c + 1] = bottom;
+        }
+    }
+    Some((left, columns))
+}
+
+#[cfg(test)]
+mod keyline_tests {
+    use super::*;
+
+    fn union(pts: &[(f32, f32)], width: f32) -> Vec<(f32, f32)> {
+        let mut spans = Vec::new();
+        let (_, columns) = keyline_spans(pts, width, &mut spans).unwrap();
+        spans[2 * columns..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[top, bottom]| (top, bottom))
+            .collect()
+    }
+
+    #[test]
+    fn a_flat_line_gets_a_band_as_wide_as_the_keyline() {
+        for (top, bottom) in union(&[(0.0, 50.0), (40.0, 50.0)], 4.5) {
+            assert!((top - 47.75).abs() < 1e-4 && (bottom - 52.25).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn a_trace_drawn_as_column_extremes_gets_one_span_per_column() {
+        // 0.1's scope: each column's min and max, so the path zig-zags 0..10 in every column.
+        let pts: Vec<_> = (0..100)
+            .flat_map(|c| [(c as f32 + 0.5, 0.0), (c as f32 + 0.5, 10.0)])
+            .collect();
+        let spans = union(&pts, 4.5);
+        // Columns start at the path's first x: 0.5 to 99.5 is 99 of them.
+        assert_eq!(spans.len(), 99);
+        for (top, bottom) in &spans[3..96] {
+            assert!(
+                (top + 2.25).abs() < 1e-4 && (bottom - 12.25).abs() < 1e-4,
+                "{top} {bottom}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spike_gets_round_ends_and_either_direction_draws_the_same() {
+        let pts = [
+            (0.0, 50.0),
+            (20.0, 50.0),
+            (20.5, 30.0),
+            (21.0, 50.0),
+            (40.0, 50.0),
+        ];
+        let spans = union(&pts, 5.0);
+        // The spike's column reaches the full radius above its tip; a column 2 px away, less.
+        assert!((spans[20].0 - 27.5).abs() < 1e-3, "{:?}", spans[20]);
+        let two_away = spans[22].0;
+        assert!(two_away > 27.5 && two_away < 50.0 - 2.5, "{two_away}");
+        let reversed: Vec<_> = pts.iter().rev().copied().collect();
+        assert_eq!(union(&reversed, 5.0), spans);
+    }
+
+    #[test]
+    fn the_keyline_fades_with_the_trace_and_spans_never_overlap() {
+        let pts: Vec<_> = (0..=200)
+            .map(|x| (x as f32, 50.0 + (x as f32 * 0.2).sin() * 20.0))
+            .collect();
+        let clip = ClipTransform::from_bounds(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(200.0, 100.0),
+        ));
+        let mut out = Vec::new();
+        extend_keyline(
+            &mut out,
+            &mut Vec::new(),
+            &pts,
+            5.0,
+            [0.0, 0.0, 0.0, 0.55],
+            clip,
+            0.08,
+        );
+        // Within a column: feather, core, feather, end to end.
+        for column in out.chunks(3).filter(|c| c.len() == 3) {
+            let [top, core, bottom] = [&column[0], &column[1], &column[2]];
+            assert_eq!(top.p1[1], core.p0[1]);
+            assert_eq!(core.p1[1], bottom.p0[1]);
+        }
+        // Full alpha in the middle, none at the ends, never above the keyline's own alpha.
+        let alphas: Vec<f32> = out.iter().map(|i| i.color0[3].max(i.color1[3])).collect();
+        assert!(alphas.iter().all(|&a| a <= 0.55 + 1e-6));
+        assert!(alphas.iter().any(|&a| (a - 0.55).abs() < 1e-6));
+        assert!(alphas[..3].iter().all(|&a| a < 0.1));
     }
 }
 

@@ -248,6 +248,17 @@ impl VisualManager {
     pub fn slots(&self) -> impl Iterator<Item = &VisualSlot> {
         self.entries.iter().map(|entry| &entry.slot)
     }
+    /// Tells the visuals `shown_in` selects how tall their window is (lengths in the design
+    /// specs, such as the keyline's width, scale with it).
+    pub fn set_window_height(&self, height: f32, shown_in: impl Fn(VisualKind) -> bool) {
+        for slot in self.slots().filter(|slot| shown_in(slot.kind())) {
+            match &slot.content {
+                VisualContent::Spectrum(state) => state.borrow_mut().set_window_height(height),
+                VisualContent::Oscilloscope(state) => state.borrow_mut().set_window_height(height),
+                _ => {}
+            }
+        }
+    }
     pub fn order(&self) -> Vec<VisualKind> {
         self.entries.iter().map(|entry| entry.slot.kind()).collect()
     }

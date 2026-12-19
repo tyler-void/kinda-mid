@@ -3,7 +3,7 @@
 
 use super::bands::{BANDS, BASS, BandFrame, MID, TREBLE};
 use super::processor::{OscilloscopeSnapshot, TRACE_COUNT};
-use super::render::{OscilloscopeParams, Trace, TraceKind};
+use super::render::{KEYLINE_WIDTH, OscilloscopeParams, Trace, TraceKind};
 use crate::persistence::settings::OscilloscopeSettings;
 use crate::util::{
     audio::{Channel, smoothing_weight},
@@ -12,7 +12,9 @@ use crate::util::{
 };
 use crate::visuals::options::BandLayout;
 use crate::visuals::palettes;
-use crate::visuals::render::common::{lane_bounds, paragraph};
+use crate::visuals::render::common::{
+    KEYLINE_REFERENCE_HEIGHT, keyline_width, lane_bounds, paragraph,
+};
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text;
 use iced::{Color, Point, Rectangle, Size};
@@ -42,6 +44,8 @@ crate::macros::default_struct! {
         snapshot: OscilloscopeSnapshot = OscilloscopeSnapshot::default(),
         palette: [Color; TRACE_COUNT] = palettes::oscilloscope::COLORS,
         settings: OscilloscopeSettings = OscilloscopeSettings::default(),
+        // The height of the window this visual is in (the keyline scales with it).
+        window_height: f32 = KEYLINE_REFERENCE_HEIGHT,
         geometry: crate::visuals::GeometryKey = crate::visuals::GeometryKey::new(),
         lane_keys: [u64; BANDS] = std::array::from_fn(|_| crate::visuals::next_key()),
         ghosts: [VecDeque<Ghost>; 2] = Default::default(),
@@ -166,6 +170,18 @@ impl OscilloscopeState {
             bounds,
             traces,
             line_width: self.settings.line_width.get().clamp(0.5, 4.0),
+            keyline: self
+                .settings
+                .keyline
+                .then(|| keyline_width(KEYLINE_WIDTH, self.window_height)),
+        }
+    }
+
+    /// The height of the window this visual is drawn in.
+    pub(crate) fn set_window_height(&mut self, height: f32) {
+        if (height - self.window_height).abs() > 0.5 {
+            self.window_height = height;
+            self.geometry.invalidate();
         }
     }
 
@@ -184,6 +200,7 @@ impl OscilloscopeState {
                 samples: snapshot.samples[start..start + snapshot.samples_per_channel].into(),
                 color: colors[snapshot.slots[channel]],
                 kind: TraceKind::Wave,
+                keyline: true,
             }
         };
         (0..lanes)
@@ -215,6 +232,7 @@ impl OscilloscopeState {
                 samples: Arc::clone(&ghost.samples),
                 color: rgba_scale_alpha(color, ghost_alpha(ghost.age, phosphor)),
                 kind: TraceKind::Wave,
+                keyline: false,
             }));
         }
         traces.push(Trace {
@@ -225,6 +243,7 @@ impl OscilloscopeState {
             } else {
                 TraceKind::Wave
             },
+            keyline: true,
         });
         traces
     }

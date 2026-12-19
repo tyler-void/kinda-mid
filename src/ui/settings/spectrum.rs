@@ -92,6 +92,7 @@ settings_messages!(pane, settings, value {
             })
     };
     ShowGrid(bool) => set(&mut settings.show_grid, value);
+    Keyline(bool) => set(&mut settings.keyline, value);
     PeakLabel(PeakLabelMode) => set(&mut settings.peak_label, value);
     FloorDb(f32) => settings.floor_db.set(value);
     TiltDb(f32) => settings.tilt_db.set(value);
@@ -177,11 +178,13 @@ settings_view! {
         settings.reverse_frequency.then(|| "Reversed".into()),
         (settings.rotation != 0).then(|| quarter_turn_label(settings.rotation)),
         settings.show_grid.then(|| "Grid".into()),
+        (!bars && settings.keyline).then(|| "Keyline".into()),
         (primary && settings.peak_label != PeakLabelMode::Off).then(|| "Peak label".into()),
     ].into_iter().flatten().map(chip)] => form!(
         pick("Direction", FrequencyDirection::ALL, direction, Direction);
         quarter_turn_slider(settings.rotation, Rotation);
         toggle("Frequency grid", settings.show_grid, ShowGrid);
+        (!bars).then(|| toggle("Keyline", settings.keyline, Keyline));
         primary.then(|| pick("Peak label", PeakLabelMode::ALL, settings.peak_label, PeakLabel));
         bars.then(|| slider!(
             "Bar count", settings.bar_count as f32, BARS_RANGE,

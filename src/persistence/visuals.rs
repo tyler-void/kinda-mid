@@ -211,6 +211,8 @@ visual_settings!(OscilloscopeSettings from OscilloscopeConfig {
     phosphor: Seconds = Seconds::must(0.1),
     // The trace's stroke in logical pixels.
     line_width: Finite = Finite::must(1.0),
+    // A crust shadow under the trace, so it reads over a bright light (docs/design/desk-deltas.md).
+    keyline: bool = false,
 });
 
 visual_settings!(WaveformSettings from WaveformConfig {
@@ -242,6 +244,8 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
 } extra {
     frequency_scale: FrequencyScale = FrequencyScale::Logarithmic,
     reverse_frequency: bool = false, rotation: i8 = 0, show_grid: bool = true,
+    // A crust shadow under the line, so it reads over a bright light (docs/design/desk-deltas.md).
+    keyline: bool = false,
     peak_label: PeakLabelMode = PeakLabelMode::default(),
     display_mode: SpectrumDisplayMode = SpectrumDisplayMode::default(),
     weighting_mode: SpectrumWeightingMode = SpectrumWeightingMode::default(),

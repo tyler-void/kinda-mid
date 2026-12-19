@@ -63,6 +63,7 @@ settings_messages!(pane, settings, value {
     Channel1(Channel) => set(&mut settings.channel_1, value);
     Channel2(Channel) => set(&mut settings.channel_2, value);
     Stacked(bool) => set(&mut settings.stacked, value);
+    Keyline(bool) => set(&mut settings.keyline, value);
     Bands(bool) => set(&mut settings.bands, value);
     Layout(BandLayout) => set(&mut settings.band_layout, value);
     CrossoverLow(f32) => settings.crossover_low.set(value);
@@ -134,6 +135,7 @@ settings_view! {
     "Display" => form!(
         toggle("Stacked", settings.stacked, Stacked);
         slider!("Line width", settings.line_width.get(), LINE_WIDTH_RANGE, LineWidth, "{:.1} px");
+        toggle("Keyline", settings.keyline, Keyline);
         slider!(
             "Persistence", settings.persistence_time_constant.get(), PERSISTENCE_RANGE,
             Persistence, fmt_ms(settings.persistence_time_constant.get(), 0)

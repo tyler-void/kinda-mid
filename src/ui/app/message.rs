@@ -51,6 +51,8 @@ pub(super) enum Message {
     Quit,
     WindowClosed(window::Id),
     WindowResized(window::Id, Size),
+    // A window appeared at this size: no resize may follow, so its visuals learn it here.
+    WindowOpened(window::Id, Size),
     Settings(window::Id, SettingsMessage),
     SettingsScrolled(ScrollEvent),
 }
@@ -118,6 +120,9 @@ pub(super) fn app_event(
             Event::Window(window::Event::Closed) => Some(Message::WindowClosed(window_id)),
             Event::Window(window::Event::Resized(size)) => {
                 Some(Message::WindowResized(window_id, size))
+            }
+            Event::Window(window::Event::Opened { size, .. }) => {
+                Some(Message::WindowOpened(window_id, size))
             }
             _ => None,
         };
@@ -228,6 +233,7 @@ fn handle(app: &mut UiApp, msg: Message) -> Task<Message> {
         }
         Message::SettingsScrolled(event) => app.settings_scroll.update(event),
         Message::WindowResized(id, size) => return app.handle_window_resize(id, size),
+        Message::WindowOpened(id, size) => app.set_window_height(id, size.height),
         _ => {}
     }
     Task::none()

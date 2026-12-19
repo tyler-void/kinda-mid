@@ -8,10 +8,14 @@ use crate::util::color::{lerp_rgba, ramp_segment, rgba_scale_alpha};
 use crate::util::lerp;
 use crate::visuals::options::SpectrumDisplayMode;
 use crate::visuals::palettes::spectrum::DEFAULT_POSITIONS;
+
+/// The keyline under the spectrum line, px in a 1440-px-tall window (docs/design/desk-deltas.md).
+pub(in crate::visuals) const KEYLINE_WIDTH: f32 = 5.0;
 use crate::visuals::render::common::{
     ClipTransform, GeometryFingerprint, GeometryScratch, QuarterTurn, SdfInstance,
-    baseline_segment_instance, decimate_line, extend_aa_line_list, gradient_quad_instance,
-    line_point_budget, pack_f32_pair, quad_instance, sdf_primitive, turn_instances,
+    baseline_segment_instance, decimate_line, extend_aa_line_list, extend_keyline,
+    gradient_quad_instance, keyline_color, line_point_budget, pack_f32_pair, quad_instance,
+    sdf_primitive, turn_instances,
 };
 
 pub(super) const RAMP_SIZE: usize = DEFAULT_POSITIONS.len();
@@ -38,6 +42,8 @@ pub struct SpectrumParams {
     pub bar_count: usize,
     pub bar_gap: f32,
     pub line_width: f32,
+    /// The keyline's width (px) under the main line, if it is on.
+    pub keyline: Option<f32>,
     // The plot's share of the height; the curve may sink below it into the rest.
     pub plot_fraction: f32,
 }
@@ -51,7 +57,8 @@ impl SpectrumParams {
             pack_f32_pair(self.line_color[2], self.line_color[3]),
             pack_f32_pair(self.secondary_line_color[0], self.secondary_line_color[1]),
             pack_f32_pair(self.secondary_line_color[2], self.secondary_line_color[3])
-                ^ u64::from(self.line_width.to_bits()),
+                ^ u64::from(self.line_width.to_bits())
+                ^ (u64::from(self.keyline.map_or(0, f32::to_bits)) << 32),
         ]
     }
 
@@ -84,7 +91,7 @@ impl SpectrumParams {
             instances: vertices,
             points,
             points2,
-            ..
+            scalars: spans,
         } = scratch;
         let baseline = normalized_to_cartesian(bounds, [0.0, 0.0]).1;
         let project = |out: &mut Vec<(f32, f32)>, normalized: &[[f32; 2]]| {
@@ -134,6 +141,10 @@ impl SpectrumParams {
             self.secondary_line_color,
             clip,
         );
+        // The keyline: the line's own path in crust, under it, as the union of its stroke.
+        if let Some(width) = self.keyline {
+            extend_keyline(vertices, spans, points, width, keyline_color(), clip, 0.0);
+        }
         extend_aa_line_list(vertices, points, self.line_width, self.line_color, clip);
     }
 

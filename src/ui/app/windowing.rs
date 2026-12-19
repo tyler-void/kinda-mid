@@ -378,11 +378,29 @@ impl UiApp {
         ])
     }
 
+    /// Tells the visuals in window `window_id` how tall it is: a pop-out holds one visual, the
+    /// main window every visual not popped out of it.
+    pub(super) fn set_window_height(&self, window_id: window::Id, height: f32) {
+        let manager = self.visual_manager.borrow();
+        if let Some(popout) = self.popout_windows.get(&window_id) {
+            let kind = popout.kind();
+            manager.set_window_height(height, |shown| shown == kind);
+        } else if Some(window_id) == self.main_window.id() {
+            let popped: Vec<_> = self
+                .popout_windows
+                .values()
+                .map(|popout| popout.kind())
+                .collect();
+            manager.set_window_height(height, |kind| !popped.contains(&kind));
+        }
+    }
+
     pub(super) fn handle_window_resize(
         &self,
         window_id: window::Id,
         new_size: Size,
     ) -> Task<Message> {
+        self.set_window_height(window_id, new_size.height);
         if let Some(popout) = self.popout_windows.get(&window_id) {
             let kind = popout.kind();
             let (width, height) = persisted_window_size(new_size);
@@ -395,7 +413,6 @@ impl UiApp {
         if Some(window_id) != self.main_window.id() {
             return Task::none();
         }
-
         #[cfg(target_os = "linux")]
         if self.main_window.is_bar() {
             let height = clamp_bar_height(new_size.height.round() as u32);
