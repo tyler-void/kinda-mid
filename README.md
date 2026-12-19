@@ -2,7 +2,9 @@
 
 **Audio meters for Linux and Windows that move with the music.**
 
-![kinda-mid playing: a smooth pink spectrum over lava-lamp wax, a ridgeline mouth, an oscilloscope and a stereometer](docs/kinda-mid.webp)
+![kinda-mid playing: a smooth pink spectrum curve rising toward the treble over violet lava-lamp wax, a lavender ridgeline mouth beneath it, a teal blob on the right, and an oscilloscope trace and a stereometer dot cloud along the bottom](https://github.com/user-attachments/assets/4e7aeb68-a0db-4dbf-b16d-5f39956874fa)
+
+https://github.com/user-attachments/assets/f8029c2a-44d0-4f8e-be4b-3f1772c5ae89
 
 A spectrum that looks and moves like Easy Effects', an oscilloscope and a
 stereometer in one window, over a backdrop the music plays: the bass pulses
@@ -21,7 +23,7 @@ open it is, through springs and smoothed envelopes, so it stays calm to look at.
 | --- | --- |
 | **Bass** (30-120 Hz) | Lava-lamp wax (or soft Halo lights) swells and merges on every hit; it follows the attacks, so even a held 808 pulses. |
 | **Mids** (250 Hz-4 kHz) | A mouth in ridgelines speaks: the voice's first formant opens the jaw, the second spreads the lips for "ee" or rounds them for "oo". |
-| **Treble** (4-16 kHz) | The surfaces catch light: a few grain specks glint and the wax gets a sheen. |
+| **Treble** (4-16 kHz) | The surfaces catch light: a few specks on the wax glint and its rim gets a sheen. |
 
 Each band has its own automatic gain, so it moves the same in a quiet song and a
 loud one.
@@ -30,7 +32,9 @@ loud one.
 
 - **Smooth spectrum** modelled on Easy Effects 8.3.3: log-spaced power bands
   (100 by default, 20 Hz - 20 kHz) drawn as a spline, with an automatic level
-  range that follows the music.
+  range that follows the music. Optionally, bands rise fast and fall about
+  20 dB/s, and are smoothed one critical band wide (an octave in the deep bass, a
+  sixth in the treble), so the curve stops flickering.
 - **Stacked layout**: the spectrum across the top, the oscilloscope and
   stereometer beneath, and no walls between them. Dips sink past the
   spectrum's floor, its glow and grid fade out, and the scope's trace dissolves
@@ -84,7 +88,7 @@ reload while kinda-mid runs. On the first start, an existing
 `openmeters` folder beside it is copied over and left alone.
 Right-click a meter for its settings; Ctrl+Shift+H opens the configuration page.
 
-The look in the animation:
+The look in the demo:
 
 ```json
 {
@@ -94,7 +98,9 @@ The look in the animation:
     "modules": {
       "spectrum": { "config": {
         "display_mode": "smooth", "min_frequency": 20, "max_frequency": 20000,
-        "auto_range": true, "line_width": 1.5
+        "auto_range": true, "auto_range_span_db": 48, "tilt_db": 4.5,
+        "smooth_rise": 0.03, "smooth_fall": 0.22, "band_smoothing": true,
+        "line_width": 1.5
       } }
     }
   }
@@ -102,12 +108,16 @@ The look in the animation:
 ```
 
 - `main_window.backdrop`: `plain`, `halo` or `lava`.
+- `smooth_rise` / `smooth_fall`: how fast a band rises and falls, in seconds
+  (0 follows every frame, as Easy Effects does); 0.22 falls about 20 dB/s.
+- `band_smoothing`: spreads each band over one critical band of hearing.
+- `tilt_db`: dB per octave around 1 kHz; 4.5 makes typical music look level.
 - `visuals.width_basis` values are pixel-scale weights, each floored at its
   meter's minimum width: use values like 1150 and 570, not 3 and 1.
 - Theme: `spectrum_line` sets the spectrum's line colour (for example
   `"#F5C2E7"`).
 
-The complete configuration behind the animation, with its Catppuccin Mocha Pink
+The complete configuration behind the demo, with its Catppuccin Mocha Pink
 theme, is in [`docs/sample-config/`](docs/sample-config/). To use it, copy
 `settings.json` and `themes/` into your settings folder while kinda-mid is
 closed. Its window is sized for a 3440×1440 screen: change `main_window.width`
