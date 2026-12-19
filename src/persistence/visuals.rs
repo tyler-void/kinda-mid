@@ -274,6 +274,8 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
     line_width: Finite = Finite::must(1.0),
     // The line's last few seconds rise into the sky above it as soft light (line modes).
     afterglow: bool = false,
+    // MelodyThread: the melody's pitch drips off the line as a thin lavender thread.
+    melody_thread: bool = false,
 });
 
 visual_settings!(SpectrogramSettings from SpectrogramConfig {
