@@ -155,7 +155,7 @@ def describe(rows, cuts, m, edges, f, beats):
         sec = dict(start=round(start, 2), end=round(end, 2), bpm=round(bpm, 1) if bpm == bpm else None,
                    level_db=[round(x, 1) for x in lv], onsets_per_s=round(float(avg("density")), 2),
                    width=[round(x, 2) for x in avg("width")], f1_f2=[round(x, 2) for x in avg("formants")],
-                   scope_jitter=round(nanavg("jitter"), 3), scope_crossings=round(float(avg("crossings")), 1),
+                   scope_change=round(nanavg("jitter"), 3), scope_crossings=round(float(avg("crossings")), 1),
                    scope_carrier=round(nanavg("carrier"), 2))
         sections.append(sec)
         means.append(m[a:b].mean(0))
@@ -207,7 +207,7 @@ def svg_timeline(path, f, rows, edges, nov, sections, beats, title, song=None):
     W, left, right = 1800, 140, 30
     dur = edges[-1]
     X = lambda t: left + (W - left - right) * t / dur
-    tracks = [("spectrogram", 200), ("levels dB", 150), ("onsets/s", 70), ("scope jitter", 70), ("scope carrier", 70), ("novelty", 70)]
+    tracks = [("spectrogram", 200), ("levels dB", 150), ("onsets/s", 70), ("scope change", 70), ("scope carrier", 70), ("novelty", 70)]
     H = 70 + sum(h + 18 for _, h in tracks) + 40
     pal = ["#f5c2e7", "#94e2d5", "#fab387", "#b4befe", "#f9e2af", "#a6e3a1", "#89dceb", "#eba0ac"]
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" font-family="sans-serif" font-size="14">',
@@ -242,7 +242,7 @@ def svg_timeline(path, f, rows, edges, nov, sections, beats, title, song=None):
                 line([r["lv"][b] for r in rows], -60, 0, col)
         elif name == "onsets/s":
             line([r["density"] for r in rows], 0, max(1, max(r["density"] for r in rows)), "#cba6f7")
-        elif name == "scope jitter":
+        elif name == "scope change":
             j = [r["jitter"] for r in rows]
             line(j, 0, max(0.5, np.nanpercentile(j, 98)), "#f38ba8")
         elif name == "scope carrier":
@@ -322,10 +322,10 @@ def main():
     song = (dir_ / "song.txt").read_text().strip() if (dir_ / "song.txt").exists() else dir_.name
     title = pathlib.Path(song).stem[:90]
     summary = dict(song=song, duration=round(edges[-1], 2), windows=kind, sections=sections,
-                   scope=dict(jitter="mean |trace_t - trace_(t-1)| / mean |trace_t|, per 60 fps frame: 0 = still",
+                   scope=dict(change="mean |trace_t - trace_(t-1)| / mean |trace_t|, per 60 fps frame: 0 = still. NOT a readability measure: Ego Death (which reads well to the owner) scores higher than rap tracks",
                               crossings="zero crossings of the drawn trace (1024 points): busyness",
                               carrier=f"share of the trace's energy at <= {CARRIER_CYCLES} cycles across it (the slow swell under the detail)"),
-                   whole_song=dict(scope_jitter_median=round(float(np.nanmedian(f["jitter"])), 3),
+                   whole_song=dict(scope_change_median=round(float(np.nanmedian(f["jitter"])), 3),
                                    scope_carrier_median=round(float(np.nanmedian(f["carrier"])), 2),
                                    onsets_per_s=round(float(len(onsets) / edges[-1]), 2),
                                    bpm=round(60 / float(np.median(np.diff(beats["beats"]))), 1) if len(beats.get("beats", [])) > 3 else None))
@@ -335,12 +335,12 @@ def main():
                                     sheet=str(sheet) if sheet else None)
     (dir_ / "sections.json").write_text(json.dumps(summary, indent=1))
     lines = [f"# {title}", "", f"{summary['duration']:.0f} s, {kind}; whole song: {summary['whole_song']}", "",
-             "| | from | to | BPM | bass / mid / treble dB | onsets/s | width b/m/t | scope jitter | crossings | carrier | tags |",
+             "| | from | to | BPM | bass / mid / treble dB | onsets/s | width b/m/t | scope change | crossings | carrier | tags |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
     fmt = lambda t: f"{int(t // 60)}:{t % 60:04.1f}"
     for s in sections:
         lines.append(f"| {s['label']} | {fmt(s['start'])} | {fmt(s['end'])} | {s['bpm'] or ''} | {' / '.join(map(str, s['level_db']))} | "
-                     f"{s['onsets_per_s']} | {' / '.join(map(str, s['width']))} | {s['scope_jitter']} | {s['scope_crossings']} | "
+                     f"{s['onsets_per_s']} | {' / '.join(map(str, s['width']))} | {s['scope_change']} | {s['scope_crossings']} | "
                      f"{s['scope_carrier']} | {', '.join(s['tags'])} |")
     if "recording" in summary:
         r = summary["recording"]

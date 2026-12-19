@@ -44,8 +44,12 @@ onset density, scope jitter, scope carrier, novelty, section letters). Open both
 - **level dB** (bass < 200 Hz, mid, treble > 4 kHz): absolute band RMS, not the display's
   self-normalised voices. Compare sections within a song, not across songs (mastering differs).
 - **onsets/s**: everything that starts (log spectral flux), not only drums.
-- **scope jitter**: mean frame-to-frame change of the drawn trace relative to its size. Low = a
-  shape the eye can hold; high = it is redrawn every frame. Measured on the owner's settings.
+- **scope change**: mean frame-to-frame change of the drawn trace relative to its size. It is NOT
+  a measure of how readable the scope is, and must not be quoted as one: Ego Death, whose scope the
+  owner reads easily, scores higher (median 1.05) than Life Is Good or Flower In A Hurricane (0.8);
+  so do two refinements tried on 2026-12-19 (change after the best sideways shift, and how much
+  of the change follows onsets). Readability has no measure yet. To build one, get timestamps from
+  the owner where the scope is hard to follow and where it reads well, and compare those moments.
 - **scope crossings**: how busy the trace is (zero crossings across 1024 points).
 - **scope carrier**: share of the trace in its slowest cycles (the 808 or bass swell under the
   detail). A high carrier with detail riding on it is how the scope shows a beat and a voice in one
