@@ -18,7 +18,8 @@ use crate::visuals::palettes::{
     spectrum::{SIZE as PALETTE_SIZE, slot},
 };
 use crate::visuals::render::common::{
-    QuarterTurn, fill_rect, fill_vertical_gradient, keyline_width, paragraph,
+    KEYLINE_REFERENCE_HEIGHT, QuarterTurn, fill_rect, fill_vertical_gradient, keyline_width,
+    paragraph,
 };
 use crate::visuals::render::readout::{self, Inspect, Readout};
 use iced::advanced::Renderer as _;
@@ -85,6 +86,8 @@ crate::macros::default_struct! {
         // The share of the widget's height the plot fills; below its floor the curve may keep
         // falling (the stacked layout lets it sink behind the row beneath).
         plot_fraction: f32 = 1.0,
+        // The height of the window this visual is in (the keyline scales with it).
+        window_height: f32 = KEYLINE_REFERENCE_HEIGHT,
         // Bass, mid and treble levels for the backdrop, 0..1 on the displayed level scale.
         voices: [f32; 3] = [0.0; 3],
         // The mids in fine detail for the backdrop's strings, low to high, 0..1 like `voices`.
@@ -146,6 +149,14 @@ impl SpectrumState {
 
     /// Lets the curve sink below the plot's floor into the lower `below` share of the widget,
     /// instead of resting on the floor; 0 keeps the plot filling the widget.
+    /// The height of the window this visual is drawn in.
+    pub(crate) fn set_window_height(&mut self, height: f32) {
+        if (height - self.window_height).abs() > 0.5 {
+            self.window_height = height;
+            self.geometry.invalidate();
+        }
+    }
+
     pub(crate) fn set_overflow(&mut self, below: f32) {
         let fraction = (1.0 - below).clamp(0.2, 1.0);
         if (fraction - self.plot_fraction).abs() > f32::EPSILON {
@@ -596,13 +607,7 @@ impl SpectrumState {
         self.ignores_audio() || (self.effective_range.is_some() && self.peak.is_none() && quiet)
     }
 
-    /// The params to draw in `bounds`, in a window `window_height` tall.
-    fn visual_params(
-        &self,
-        bounds: Rectangle,
-        theme: &iced::Theme,
-        window_height: f32,
-    ) -> Option<SpectrumParams> {
+    fn visual_params(&self, bounds: Rectangle, theme: &iced::Theme) -> Option<SpectrumParams> {
         const AUXILIARY_LINE_ALPHA: f32 = 0.32;
         let settings = &self.settings;
         let [mut primary, mut secondary] = self.points.each_ref().map(|points| {
@@ -639,7 +644,7 @@ impl SpectrumState {
             line_width: settings.line_width.get().clamp(LINE_WIDTH.0, LINE_WIDTH.1),
             keyline: settings
                 .keyline
-                .then(|| keyline_width(render::KEYLINE_WIDTH, window_height)),
+                .then(|| keyline_width(render::KEYLINE_WIDTH, self.window_height)),
             plot_fraction: self.plot_fraction,
         })
     }
@@ -654,7 +659,7 @@ crate::visuals::visualization_widget!(Spectrum<Message>, SpectrumState, {
         }
     });
 
-    crate::macros::widget_method!(draw this; tree, r, th, _, layout, cursor, viewport => {
+    crate::macros::widget_method!(draw this; tree, r, th, _, layout, cursor, _ => {
         let widget = layout.bounds();
         let mut state = this.state.borrow_mut();
         let b = state.plot_bounds(widget);
@@ -665,7 +670,7 @@ crate::visuals::visualization_widget!(Spectrum<Message>, SpectrumState, {
             state.layout_grid_labels(b, range);
         }
 
-        if let Some(params) = state.visual_params(widget, th, viewport.height) {
+        if let Some(params) = state.visual_params(widget, th) {
             let peak_layout = state.place_peak(b).filter(|_| inspection.is_none());
             if let Some(range) = grid_range {
                 r.with_layer(b, |r| {
@@ -1495,7 +1500,7 @@ mod tests {
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 50.0));
         let line = |state: &SpectrumState| {
             state
-                .visual_params(bounds, &iced::Theme::Dark, 1440.0)
+                .visual_params(bounds, &iced::Theme::Dark)
                 .unwrap()
                 .line_color
         };
@@ -1521,17 +1526,13 @@ mod tests {
         });
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 50.0));
 
-        let line = state
-            .visual_params(bounds, &iced::Theme::Dark, 1440.0)
-            .unwrap();
+        let line = state.visual_params(bounds, &iced::Theme::Dark).unwrap();
         assert!(line.normalized_points.is_empty());
         assert!(line.secondary_points.len() >= 2);
         assert!(state.peak.is_none());
 
         state.settings.display_mode = SpectrumDisplayMode::Bar;
-        let bars = state
-            .visual_params(bounds, &iced::Theme::Dark, 1440.0)
-            .unwrap();
+        let bars = state.visual_params(bounds, &iced::Theme::Dark).unwrap();
         assert!(bars.normalized_points.len() >= 2);
         assert!(bars.secondary_points.is_empty());
     }
@@ -1703,7 +1704,7 @@ mod tests {
         state.points[0] = Arc::new(vec![[0.0, 0.0], [1.0, 1.0]]);
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 50.0));
         let [dark, light] = [iced::Theme::Dark, iced::Theme::Light]
-            .map(|theme| state.visual_params(bounds, &theme, 1440.0).unwrap());
+            .map(|theme| state.visual_params(bounds, &theme).unwrap());
         assert_eq!(dark.geometry.revision, light.geometry.revision);
         assert_ne!(dark.line_color, light.line_color);
         assert_ne!(dark.geometry_fingerprint(), light.geometry_fingerprint());

@@ -123,6 +123,37 @@ mod tests {
     use iced::{Point, Size};
 
     #[test]
+    fn the_keyline_goes_under_a_live_trace_and_not_under_a_ghost() {
+        let bounds = Rectangle::new(Point::new(0.0, 0.0), Size::new(1150.0, 560.0));
+        let trace = |keyline| Trace {
+            samples: (0..2400).map(|i| (i as f32 * 0.05).sin() * 0.6).collect(),
+            color: [1.0, 0.8, 0.9, 0.7],
+            kind: TraceKind::Wave,
+            keyline,
+        };
+        let count = |keyline: Option<f32>, live: bool| {
+            let params = OscilloscopeParams {
+                geometry: crate::visuals::GeometryKey::new(),
+                bounds,
+                traces: vec![trace(live)],
+                line_width: 1.0,
+                keyline,
+            };
+            let mut scratch = GeometryScratch::default();
+            params.build_vertices(&mut scratch);
+            scratch.instances.len()
+        };
+        let plain = count(None, true);
+        // About three instances (two feathers and a core) per pixel column.
+        assert!(
+            count(Some(4.5), true) > plain + 2 * 1000,
+            "{plain} {}",
+            count(Some(4.5), true)
+        );
+        assert_eq!(count(Some(4.5), false), plain);
+    }
+
+    #[test]
     fn trace_spans_lane_edge_to_edge() {
         let bounds = Rectangle::new(Point::new(10.25, 20.5), Size::new(300.5, 50.5));
         let params = OscilloscopeParams {
