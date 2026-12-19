@@ -78,13 +78,13 @@ def resampled(path) -> np.ndarray:
     return signal.astype(np.float32)
 
 
-def stream(run, spect: np.ndarray, reset_at=()):
+def stream(run, spect: np.ndarray, reset_at=(), window_size: int = WINDOW):
     """The repo's emulated_streaming_predict without its real-time sleep: one new frame per step,
     slid into the window at WINDOW - TOLERANCE - 1, its logits read back from the same place.
     `run(window) -> (beat, downbeat)` takes a [1, WINDOW, 128] float32 array. `reset_at` lists
     frames before which the window is cleared (a song change). Returns beat, downbeat [T]."""
-    real = WINDOW - TOLERANCE
-    window = np.zeros((1, WINDOW, spect.shape[1]), dtype=np.float32)
+    real = window_size - TOLERANCE
+    window = np.zeros((1, window_size, spect.shape[1]), dtype=np.float32)
     beat = np.empty(len(spect), dtype=np.float32)
     downbeat = np.empty(len(spect), dtype=np.float32)
     resets = set(reset_at)

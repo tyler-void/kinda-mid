@@ -17,6 +17,10 @@ uv run python export_kv.py                 # the repo's KV-cache path, exported 
 uv run python songchange.py SONG_A SONG_B  # lock-on after a song change, window kept vs cleared
 uv run python hop.py SONG                  # one pass per N frames vs one per frame
 uv run python fixture.py TRACK.flac        # the Rust parity fixture in fixture/
+uv run python shorter.py SONG SONG SONG    # 256/320/384-frame windows vs 512
+uv run python lzbeats.py SONG SONG SONG    # Live Zero's picks, saved to results/ (gitignored)
+uv run python sustained.py SONG            # hop 8 on 4 threads, paced in real time for 5 minutes
+python gpu_bench.py                        # in an env with onnxruntime-gpu[cuda,cudnn]: the CUDA EP
 ```
 
 `checkpoint sha256: f95ddc8ce271dee67b1e14a883326017dbee95ef270ffb944a2af02733ab2ccd`. Songs for
@@ -120,6 +124,37 @@ In both, the beats lock onto B at its first beat, whether or not the window is c
 silence: the activations follow the new onsets at once, and 20 s of the old song in the window does
 not hold them back. Two pairs only, both with 1 s of digital silence between them; a crossfade with
 no silence, or two songs at nearly the same tempo, is not measured.
+
+## Round 2 (2026-12-19): shorter windows, GPU, BeatNet+, sustained CPU
+
+**Shorter windows** (`shorter.py`; per pass; beats/downbeats F at +-70 ms against the 512-frame run
+on the same three 30 s excerpts, not against true beats; these CPU times ran beside the GPU benchmark
+and read ~15% slower than the round-1 benchmark):
+
+| window | 1 thread | 4 threads | beats F | downbeats F |
+|---|---|---|---|---|
+| 256 (5.1 s) | 103 ms | 43.5 ms | 0.927 / 0.929 / 1.000 | 0.889 / 0.867 / 0.846 |
+| 320 (6.4 s) | 149 ms | 61.7 ms | 0.963 / 0.954 / 1.000 | 0.762 / 0.839 / 0.952 |
+| 384 (7.7 s) | 202 ms | 76.3 ms | 0.950 / 0.970 / 1.000 | 0.842 / 0.903 / 1.000 |
+| 512 (10.2 s) | 299 ms | 123 ms | reference | reference |
+
+**GPU** (`gpu_bench.py`, ONNX Runtime 1.32.0 CUDA EP, RTX 3060 Laptop, numpy in and out): 512 frames
+15.2 ms median (p90 16.6), 384: 11.0, 320: 9.4, 256: 7.3 ms. Inside the 20 ms per-frame budget even at
+512, at the cost of ~1 CPU core (the process, passes back to back) and the discrete GPU kept awake.
+DirectML on Windows not measured: no Windows machine with a GPU here, and CI runners have none.
+
+**BeatNet+** (mjhydri/BeatNet-Plus @ bb90eb0, generic weights, realtime mode with its particle filter;
+measured locally only, in a scratch environment). **It has no licence** (no LICENSE file, nothing in the
+README; its issue #4 "Add license to BeatNet-Plus" is open), so it is not used or shipped; a rebuild of
+its particle filter from the published papers (not its code) is an option for the beat clock.
+2.3-3.7 ms per 20 ms frame (particle filter ~2/3 of it), but ~7 CPU cores busy (44-48% of 16 threads,
+thread pools spinning on tiny ops; one-thread limits not tried). Against Live Zero's picks: beats F
+0.53 / 0.55 / 1.00 (70 vs 40 and 74 vs 65 beats on the two hip-hop excerpts: it counts at double the
+tempo there), downbeats F 0.18 / 0.07 / 0.46. Without annotations this says they differ, not which is right.
+
+**Sustained hop 8** (`sustained.py`, 4 threads, one 512-frame pass every 160 ms for 5 minutes): 3.80
+cores = 23.7% of 16 threads (machine 34.4% busy in all); pass median 128 ms, p95 154, max 442; no
+thermal drift (first minute 127.8, last 127.4); 127 of 1875 passes (6.8%) missed their slot.
 
 ## The fixture (`fixture/`, committed)
 
