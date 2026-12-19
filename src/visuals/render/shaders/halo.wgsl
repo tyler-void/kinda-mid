@@ -20,6 +20,9 @@ struct Halo {
     strings: array<vec4<f32>, 32>,
     // the mouth: x = how open the jaw is (0..1), y = lip spread (-1 round .. 1 wide)
     mouth: vec4<f32>,
+    // where the mouth sits: top and bottom row (share of the height), width and centre x (share
+    // of the width); 0.1's stacked layout or the open floor's (docs/design/desk-deltas.md, Layout)
+    mouth_geometry: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> halo: Halo;
@@ -56,9 +59,6 @@ const LAVA_GROWTH: f32 = 0.55;
 // The mids' mouth: ridgelines (stacked profiles, each hiding the ones behind it) across which a
 // pair of lips rises. Rows run back (top) to front (bottom) with a little perspective.
 const MOUTH_ROWS: u32 = 44u;
-const MOUTH_TOP: f32 = 0.16;
-const MOUTH_BOTTOM: f32 = 0.94;
-const MOUTH_WIDTH: f32 = 0.66;
 const PERSPECTIVE: f32 = 1.35;
 // How far the lips rise, as a share of the height.
 const LIP_HEIGHT: f32 = 0.085;
@@ -145,11 +145,13 @@ fn detail_at(x: f32) -> f32 {
 
 fn row_y(row: f32, size: vec2<f32>) -> f32 {
     let depth = row / f32(MOUTH_ROWS - 1u);
-    return size.y * (MOUTH_TOP + (MOUTH_BOTTOM - MOUTH_TOP) * pow(depth, PERSPECTIVE));
+    let g = halo.mouth_geometry;
+    return size.y * (g.x + (g.y - g.x) * pow(depth, PERSPECTIVE));
 }
 
 fn row_at(y: f32, size: vec2<f32>) -> f32 {
-    let depth = clamp((y / size.y - MOUTH_TOP) / (MOUTH_BOTTOM - MOUTH_TOP), 0.0, 1.0);
+    let g = halo.mouth_geometry;
+    let depth = clamp((y / size.y - g.x) / (g.y - g.x), 0.0, 1.0);
     return pow(depth, 1.0 / PERSPECTIVE) * f32(MOUTH_ROWS - 1u);
 }
 
@@ -190,8 +192,8 @@ fn mouth_lines(p: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
     for (var n = 0u; n <= last - first; n++) {
         let row = last - n;
         let depth = f32(row) / f32(MOUTH_ROWS - 1u);
-        let half_px = size.x * MOUTH_WIDTH * 0.5 * (0.72 + 0.28 * depth);
-        let u = (p.x - size.x * 0.5) / half_px;
+        let half_px = size.x * halo.mouth_geometry.z * 0.5 * (0.72 + 0.28 * depth);
+        let u = (p.x - size.x * halo.mouth_geometry.w) / half_px;
         let edge = 1.0 - smoothstep(0.85, 1.0, abs(u));
         if (edge <= 0.0) {
             continue;

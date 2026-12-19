@@ -9,7 +9,7 @@ use crate::persistence::settings::StereometerSettings;
 use crate::util::color::color_to_rgba;
 use crate::visuals::{
     options::{CorrelationMeterMode, CorrelationMeterSide, StereometerMode},
-    palettes::{self, stereometer::SIZE as PALETTE_SIZE},
+    palettes::{self, stereometer::SIZE as PALETTE_SIZE, stereometer::slot},
     render::common::{amplitude_y, paragraph},
 };
 use iced::advanced::text::Paragraph as _;
@@ -26,6 +26,9 @@ crate::macros::default_struct! {
         trail_clock: f32 = 0.0,
         palette: [Color; PALETTE_SIZE] = palettes::stereometer::COLORS,
         settings: StereometerSettings = StereometerSettings::default(),
+        // On the open floor (docs/design/desk-deltas.md, Layout): behind the scope, so its dots
+        // are dimmer and the correlation is the outer arc's tint, not a bar.
+        open_floor: bool = false,
         labels: [Paragraph; 3] = ["+1", "0", "-1"].map(|label| {
             paragraph(label, CORR_LABEL_SIZE, Size::new(CORR_LABEL_W, CORR_LABEL_H))
         }),
@@ -81,17 +84,34 @@ impl StereometerState {
             .all(|trail| !trail.is_empty() && trail.iter().all(|value| *value == 0.0))
     }
 
+    /// Whether it sits on the open floor, behind the scope.
+    pub(crate) fn set_open_floor(&mut self, open: bool) {
+        if open != self.open_floor {
+            self.open_floor = open;
+            self.geometry.invalidate();
+            self.grid.invalidate();
+        }
+    }
+
     pub fn visual_params(&self, bounds: iced::Rectangle) -> Option<StereometerParams> {
+        // The open floor's dots are at 42% where 0.1's are at 55%: it sits behind the scope.
+        const OPEN_FLOOR_DOTS: f32 = 0.42 / 0.55;
         let s = &self.settings;
         if self.points[FULL_BAND].is_empty() {
             return None;
+        }
+        let mut palette = self.palette.map(color_to_rgba);
+        if self.open_floor {
+            for dots in std::iter::once(slot::TRACE).chain(slot::BANDS..PALETTE_SIZE) {
+                palette[dots][3] *= OPEN_FLOOR_DOTS;
+            }
         }
         Some(StereometerParams {
             geometry: self.geometry,
             grid: self.grid,
             bounds,
             points: self.points.clone(),
-            palette: self.palette.map(color_to_rgba),
+            palette,
             mode: s.mode,
             scale: s.scale,
             dot_radius: s.dot_radius.get(),
@@ -99,7 +119,11 @@ impl StereometerState {
             flip: s.flip,
             unipolar: s.unipolar && s.mode != StereometerMode::Lissajous,
             correlation_meter: s.correlation_meter,
-            correlation_meter_side: s.correlation_meter_side,
+            correlation_meter_side: if self.open_floor {
+                CorrelationMeterSide::Arc
+            } else {
+                s.correlation_meter_side
+            },
             trails: self.trails,
         })
     }

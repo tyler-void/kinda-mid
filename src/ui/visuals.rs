@@ -42,7 +42,19 @@ pub enum Arrangement {
     Row,
     /// The spectrum on top, taking this percentage of the height.
     Stacked(u16),
+    /// The open floor (docs/design/desk-deltas.md, Layout): the spectrum across the top, the
+    /// scope across the whole bottom, the stereometer's half-disc behind it at the bottom centre.
+    /// It has places for those three only; with others shown it falls back to stacked.
+    Open,
 }
+
+/// The open floor: the spectrum's floor at 56% of the height (0.1 stacked: 60%), the scope's
+/// baseline at 80% (it fills the bottom 40%), the stereometer a half-disc of radius 330 px in a
+/// 1440-px-tall window (a band that share of the height tall, at the bottom).
+const OPEN_SHARE: u16 = 56;
+const OPEN_SCOPE_SHARE: u16 = 40;
+const OPEN_STEREO_RADIUS: u16 = 330;
+const OPEN_REFERENCE_HEIGHT: u16 = 1440;
 
 impl VisualsPage {
     pub fn new(settings: SettingsHandle) -> Self {
@@ -108,7 +120,8 @@ impl VisualsPage {
             .find(|slot| slot.kind() == VisualKind::Spectrum)
             .map(|slot| &slot.content);
         // The grain goes last, over every layer, as grain on a print does.
-        stack![halo(state, spectrum, self.lava), visuals, grain()].into()
+        let open = self.arrangement == Arrangement::Open;
+        stack![halo(state, spectrum, self.lava, open), visuals, grain()].into()
     }
 
     /// Turns the lit backdrop on (`Some(lava)`) or off; it keeps its clock while it stays on.
@@ -124,6 +137,9 @@ impl VisualsPage {
             return container(text("enable some visuals to see them here (Ctrl+Shift+H)"))
                 .center(Length::Fill)
                 .into();
+        }
+        if self.arrangement == Arrangement::Open {
+            return self.open_floor_view();
         }
         let grid = self.grid_view(reorder_enabled);
         let Some(top) = &self.top else {
@@ -146,6 +162,22 @@ impl VisualsPage {
                 .height(Length::FillPortion(100 - share)),
         ];
         stack![upper, lower].into()
+    }
+
+    /// The open floor: three layers over the window, back to front: the spectrum (its plot in
+    /// the top 56%), the stereometer's band at the bottom, the scope across the bottom 40%.
+    fn open_floor_view(&self) -> Element<'_, VisualsMessage> {
+        let find = |kind| self.panes.iter().find(|slot| slot.kind() == kind);
+        stack![
+            open_layer(find(VisualKind::Spectrum), 1, 1),
+            open_layer(
+                find(VisualKind::Stereometer),
+                OPEN_STEREO_RADIUS,
+                OPEN_REFERENCE_HEIGHT
+            ),
+            open_layer(find(VisualKind::Oscilloscope), OPEN_SCOPE_SHARE, 100),
+        ]
+        .into()
     }
 
     fn grid_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {
@@ -181,8 +213,33 @@ impl VisualsPage {
 
     /// Splits the shown visuals for `arrangement`; the stacked layout needs a spectrum to put on top.
     pub(in crate::ui) fn arrange(&mut self, arrangement: Arrangement) {
+        // The open floor has places for the spectrum, the scope and the stereometer only.
+        let placeable = |kind| {
+            matches!(
+                kind,
+                VisualKind::Spectrum | VisualKind::Oscilloscope | VisualKind::Stereometer
+            )
+        };
+        let arrangement = match arrangement {
+            Arrangement::Open if !self.panes.iter().all(|slot| placeable(slot.kind())) => {
+                Arrangement::Stacked(OPEN_SHARE)
+            }
+            other => other,
+        };
         self.arrangement = arrangement;
+        let open = arrangement == Arrangement::Open;
+        for slot in &self.panes {
+            if let VisualContent::Stereometer(state) = &slot.content {
+                state.borrow_mut().set_open_floor(open);
+            }
+        }
         let top = match arrangement {
+            Arrangement::Open => {
+                self.share = OPEN_SHARE;
+                self.panes
+                    .iter()
+                    .find(|slot| slot.kind() == VisualKind::Spectrum)
+            }
             Arrangement::Stacked(share) => {
                 self.share = share.clamp(1, 99);
                 self.panes
@@ -194,7 +251,7 @@ impl VisualsPage {
         self.top = top.cloned();
         // Only a spectrum stacked over other visuals has room to sink into.
         let below = match (arrangement, &self.top) {
-            (Arrangement::Stacked(_), Some(_)) if self.panes.len() > 1 => {
+            (Arrangement::Stacked(_) | Arrangement::Open, Some(_)) if self.panes.len() > 1 => {
                 1.0 - f32::from(self.share) / 100.0
             }
             _ => 0.0,
@@ -211,4 +268,21 @@ impl VisualsPage {
             .cloned()
             .collect();
     }
+}
+
+/// One layer of the open floor: `slot` in the bottom `share` of `of` parts of the window's height.
+fn open_layer(slot: Option<&VisualSlot>, share: u16, of: u16) -> Element<'_, VisualsMessage> {
+    let Some(slot) = slot else {
+        return Space::new().into();
+    };
+    let area = mouse_area(container(visual_area(&slot.content)).width(Length::Fill))
+        .on_enter(VisualsMessage::PaneHovered(Some(slot.kind())))
+        .on_exit(VisualsMessage::PaneHovered(None));
+    column![
+        Space::new().height(Length::FillPortion(of - share)),
+        container(area)
+            .width(Length::Fill)
+            .height(Length::FillPortion(share)),
+    ]
+    .into()
 }

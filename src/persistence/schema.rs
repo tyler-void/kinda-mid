@@ -30,7 +30,7 @@ crate::macros::bounded! {
 // Lava: the same colours as rising and sinking metaballs that merge on the beat.
 crate::macros::choice_enum!(#[derive(Default)] pub enum Backdrop { #[default] Plain => "Plain", Halo => "Halo", Lava => "Lava lamp" });
 
-crate::macros::choice_enum!(#[derive(Default)] pub enum WindowLayout { #[default] Row => "Row", Stacked => "Stacked" });
+crate::macros::choice_enum!(#[derive(Default)] pub enum WindowLayout { #[default] Row => "Row", Stacked => "Stacked", Open => "Open floor" });
 
 const DEFAULT_SPECTRUM_SHARE: u32 = 60;
 
