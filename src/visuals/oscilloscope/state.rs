@@ -3,7 +3,7 @@
 
 use super::bands::{BANDS, BASS, BandFrame, MID, TREBLE};
 use super::processor::{OscilloscopeSnapshot, TRACE_COUNT};
-use super::render::{OscilloscopeParams, Trace, TraceKind};
+use super::render::{KEYLINE_WIDTH, OscilloscopeParams, Trace, TraceKind};
 use crate::persistence::settings::OscilloscopeSettings;
 use crate::util::{
     audio::{Channel, smoothing_weight},
@@ -12,7 +12,7 @@ use crate::util::{
 };
 use crate::visuals::options::BandLayout;
 use crate::visuals::palettes;
-use crate::visuals::render::common::{lane_bounds, paragraph};
+use crate::visuals::render::common::{keyline_width, lane_bounds, paragraph};
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text;
 use iced::{Color, Point, Rectangle, Size};
@@ -153,7 +153,13 @@ impl OscilloscopeState {
             && self.snapshot.samples.iter().all(|&sample| sample == 0.0)
     }
 
-    fn params(&self, lane: usize, bounds: Rectangle, traces: Vec<Trace>) -> OscilloscopeParams {
+    fn params(
+        &self,
+        lane: usize,
+        bounds: Rectangle,
+        traces: Vec<Trace>,
+        window_height: f32,
+    ) -> OscilloscopeParams {
         OscilloscopeParams {
             geometry: crate::visuals::GeometryKey {
                 id: if lane == 0 {
@@ -166,12 +172,17 @@ impl OscilloscopeState {
             bounds,
             traces,
             line_width: self.settings.line_width.get().clamp(0.5, 4.0),
+            keyline: self
+                .settings
+                .keyline
+                .then(|| keyline_width(KEYLINE_WIDTH, window_height)),
         }
     }
 
-    pub fn visual_params(&self, bounds: Rectangle) -> Vec<OscilloscopeParams> {
+    /// The params to draw in `bounds`, in a window `window_height` tall.
+    pub fn visual_params(&self, bounds: Rectangle, window_height: f32) -> Vec<OscilloscopeParams> {
         if let Some(frame) = &self.snapshot.bands {
-            return self.band_params(frame, bounds);
+            return self.band_params(frame, bounds, window_height);
         }
         let snapshot = &self.snapshot;
         let channels = snapshot.channels;
@@ -184,6 +195,7 @@ impl OscilloscopeState {
                 samples: snapshot.samples[start..start + snapshot.samples_per_channel].into(),
                 color: colors[snapshot.slots[channel]],
                 kind: TraceKind::Wave,
+                keyline: true,
             }
         };
         (0..lanes)
@@ -193,7 +205,12 @@ impl OscilloscopeState {
                 } else {
                     vec![trace(lane)]
                 };
-                Some(self.params(lane, lane_bounds(bounds, lanes, lane)?, traces))
+                Some(self.params(
+                    lane,
+                    lane_bounds(bounds, lanes, lane)?,
+                    traces,
+                    window_height,
+                ))
             })
             .collect()
     }
@@ -215,6 +232,7 @@ impl OscilloscopeState {
                 samples: Arc::clone(&ghost.samples),
                 color: rgba_scale_alpha(color, ghost_alpha(ghost.age, phosphor)),
                 kind: TraceKind::Wave,
+                keyline: false,
             }));
         }
         traces.push(Trace {
@@ -225,11 +243,17 @@ impl OscilloscopeState {
             } else {
                 TraceKind::Wave
             },
+            keyline: true,
         });
         traces
     }
 
-    fn band_params(&self, frame: &BandFrame, bounds: Rectangle) -> Vec<OscilloscopeParams> {
+    fn band_params(
+        &self,
+        frame: &BandFrame,
+        bounds: Rectangle,
+        window_height: f32,
+    ) -> Vec<OscilloscopeParams> {
         match self.settings.band_layout {
             // Treble on top, bass at the bottom, as on a spectrum turned upright.
             BandLayout::Stacked => [TREBLE, MID, BASS]
@@ -237,7 +261,12 @@ impl OscilloscopeState {
                 .enumerate()
                 .filter_map(|(row, lane)| {
                     let lane_bounds = lane_bounds(bounds, BANDS, row)?;
-                    Some(self.params(row, lane_bounds, self.band_traces(frame, lane, 1.0)))
+                    Some(self.params(
+                        row,
+                        lane_bounds,
+                        self.band_traces(frame, lane, 1.0),
+                        window_height,
+                    ))
                 })
                 .collect(),
             // The envelope behind, the waves over it.
@@ -246,7 +275,7 @@ impl OscilloscopeState {
                     .into_iter()
                     .flat_map(|lane| self.band_traces(frame, lane, OVERLAY_ALPHA))
                     .collect();
-                vec![self.params(0, bounds, traces)]
+                vec![self.params(0, bounds, traces, window_height)]
             }
         }
     }
@@ -299,9 +328,9 @@ fn ghost_alpha(age: f32, phosphor: f32) -> f32 {
 crate::visuals::visualization_widget!(
     Oscilloscope,
     OscilloscopeState,
-    |this, renderer, theme, bounds| {
+    |this, renderer, theme, bounds, viewport| {
         let mut state = this.state.borrow_mut();
-        let params = state.visual_params(bounds);
+        let params = state.visual_params(bounds, viewport.height);
         for params in params {
             renderer.draw_primitive(params.bounds, params);
         }

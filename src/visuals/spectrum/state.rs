@@ -4,6 +4,7 @@
 use super::processor::{
     SpectrumSnapshot, SpectrumTraceSnapshot, a_weight, tilt_octaves, tilt_span, trace_slots,
 };
+use super::render;
 use super::render::{
     RAMP_SIZE, SpectrumParams, cartesian_to_normalized, interpolate, normalized_to_cartesian,
 };
@@ -16,7 +17,9 @@ use crate::visuals::palettes::{
     self,
     spectrum::{SIZE as PALETTE_SIZE, slot},
 };
-use crate::visuals::render::common::{QuarterTurn, fill_rect, fill_vertical_gradient, paragraph};
+use crate::visuals::render::common::{
+    QuarterTurn, fill_rect, fill_vertical_gradient, keyline_width, paragraph,
+};
 use crate::visuals::render::readout::{self, Inspect, Readout};
 use iced::advanced::Renderer as _;
 use iced::advanced::graphics::text::Paragraph;
@@ -593,7 +596,13 @@ impl SpectrumState {
         self.ignores_audio() || (self.effective_range.is_some() && self.peak.is_none() && quiet)
     }
 
-    fn visual_params(&self, bounds: Rectangle, theme: &iced::Theme) -> Option<SpectrumParams> {
+    /// The params to draw in `bounds`, in a window `window_height` tall.
+    fn visual_params(
+        &self,
+        bounds: Rectangle,
+        theme: &iced::Theme,
+        window_height: f32,
+    ) -> Option<SpectrumParams> {
         const AUXILIARY_LINE_ALPHA: f32 = 0.32;
         let settings = &self.settings;
         let [mut primary, mut secondary] = self.points.each_ref().map(|points| {
@@ -628,6 +637,9 @@ impl SpectrumState {
             bar_count: settings.bar_count,
             bar_gap: settings.bar_gap.get(),
             line_width: settings.line_width.get().clamp(LINE_WIDTH.0, LINE_WIDTH.1),
+            keyline: settings
+                .keyline
+                .then(|| keyline_width(render::KEYLINE_WIDTH, window_height)),
             plot_fraction: self.plot_fraction,
         })
     }
@@ -642,7 +654,7 @@ crate::visuals::visualization_widget!(Spectrum<Message>, SpectrumState, {
         }
     });
 
-    crate::macros::widget_method!(draw this; tree, r, th, _, layout, cursor, _ => {
+    crate::macros::widget_method!(draw this; tree, r, th, _, layout, cursor, viewport => {
         let widget = layout.bounds();
         let mut state = this.state.borrow_mut();
         let b = state.plot_bounds(widget);
@@ -653,7 +665,7 @@ crate::visuals::visualization_widget!(Spectrum<Message>, SpectrumState, {
             state.layout_grid_labels(b, range);
         }
 
-        if let Some(params) = state.visual_params(widget, th) {
+        if let Some(params) = state.visual_params(widget, th, viewport.height) {
             let peak_layout = state.place_peak(b).filter(|_| inspection.is_none());
             if let Some(range) = grid_range {
                 r.with_layer(b, |r| {
@@ -1483,7 +1495,7 @@ mod tests {
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 50.0));
         let line = |state: &SpectrumState| {
             state
-                .visual_params(bounds, &iced::Theme::Dark)
+                .visual_params(bounds, &iced::Theme::Dark, 1440.0)
                 .unwrap()
                 .line_color
         };
@@ -1509,13 +1521,17 @@ mod tests {
         });
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 50.0));
 
-        let line = state.visual_params(bounds, &iced::Theme::Dark).unwrap();
+        let line = state
+            .visual_params(bounds, &iced::Theme::Dark, 1440.0)
+            .unwrap();
         assert!(line.normalized_points.is_empty());
         assert!(line.secondary_points.len() >= 2);
         assert!(state.peak.is_none());
 
         state.settings.display_mode = SpectrumDisplayMode::Bar;
-        let bars = state.visual_params(bounds, &iced::Theme::Dark).unwrap();
+        let bars = state
+            .visual_params(bounds, &iced::Theme::Dark, 1440.0)
+            .unwrap();
         assert!(bars.normalized_points.len() >= 2);
         assert!(bars.secondary_points.is_empty());
     }
@@ -1687,7 +1703,7 @@ mod tests {
         state.points[0] = Arc::new(vec![[0.0, 0.0], [1.0, 1.0]]);
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(100.0, 50.0));
         let [dark, light] = [iced::Theme::Dark, iced::Theme::Light]
-            .map(|theme| state.visual_params(bounds, &theme).unwrap());
+            .map(|theme| state.visual_params(bounds, &theme, 1440.0).unwrap());
         assert_eq!(dark.geometry.revision, light.geometry.revision);
         assert_ne!(dark.line_color, light.line_color);
         assert_ne!(dark.geometry_fingerprint(), light.geometry_fingerprint());

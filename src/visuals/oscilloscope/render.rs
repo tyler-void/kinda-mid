@@ -8,10 +8,12 @@ use crate::util::color::rgba_scale_alpha;
 use crate::visuals::render::common::sdf_primitive;
 use crate::visuals::render::common::{
     ClipTransform, GeometryScratch, amplitude_y, bounds_fingerprint, decimate_line,
-    extend_filled_line_faded, line_point_budget,
+    extend_faded_fill, extend_faded_line, extend_keyline, keyline_color, line_point_budget,
 };
 
 const FILL_ALPHA: f32 = 0.3;
+/// The keyline under the trace, px in a 1440-px-tall window (docs/design/desk-deltas.md).
+pub(in crate::visuals) const KEYLINE_WIDTH: f32 = 4.5;
 // The share of the width, at each end, over which the trace fades out.
 const END_FADE: f32 = 0.08;
 // A scrolling envelope only softens its oldest end a little.
@@ -31,6 +33,8 @@ pub struct Trace {
     pub samples: Arc<[f32]>,
     pub color: [f32; 4],
     pub kind: TraceKind,
+    /// Whether this trace gets the keyline (when one is on): the live traces, not phosphor ghosts.
+    pub keyline: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +43,8 @@ pub struct OscilloscopeParams {
     pub bounds: Rectangle,
     pub traces: Vec<Trace>,
     pub line_width: f32,
+    /// The keyline's width (px) under the traces, if it is on.
+    pub keyline: Option<f32>,
 }
 
 impl OscilloscopeParams {
@@ -50,6 +56,8 @@ impl OscilloscopeParams {
         let lane = bounds.shrink(iced::padding::vertical(edge_inset.min(bounds.height * 0.5)));
         let vertices = &mut scratch.instances;
         let positions = &mut scratch.points;
+        let spans = &mut scratch.scalars;
+        let keyline_color = keyline_color();
 
         for trace in &self.traces {
             let count = trace.samples.len();
@@ -76,13 +84,12 @@ impl OscilloscopeParams {
             );
             decimate_line(positions, line_point_budget(bounds.width));
 
-            // The trace dissolves at both ends instead of stopping at the pane's edge.
-            extend_filled_line_faded(
+            // The trace dissolves at both ends instead of stopping at the pane's edge. Its fill
+            // first, then its keyline, then the trace on top.
+            extend_faded_fill(
                 vertices,
                 positions,
                 baseline,
-                stroke_width,
-                trace.color,
                 [
                     rgba_scale_alpha(trace.color, FILL_ALPHA),
                     rgba_scale_alpha(trace.color, 0.0),
@@ -90,6 +97,10 @@ impl OscilloscopeParams {
                 clip,
                 fade,
             );
+            if let Some(width) = self.keyline.filter(|_| trace.keyline) {
+                extend_keyline(vertices, spans, positions, width, keyline_color, clip, fade);
+            }
+            extend_faded_line(vertices, positions, stroke_width, trace.color, clip, fade);
         }
     }
 }
@@ -101,6 +112,7 @@ sdf_primitive!(
     Some({
         let mut fingerprint = bounds_fingerprint(self.geometry.revision, self.bounds);
         fingerprint[0] ^= u64::from(self.line_width.to_bits()) << 1;
+        fingerprint[1] ^= u64::from(self.keyline.map_or(0, f32::to_bits)) << 3;
         fingerprint
     })
 );
@@ -120,8 +132,10 @@ mod tests {
                 samples: (0..4096).map(|i| [1.0, -1.0][i % 2]).collect(),
                 color: [1.0; 4],
                 kind: TraceKind::Wave,
+                keyline: false,
             }],
             line_width: 1.0,
+            keyline: None,
         };
         let mut scratch = GeometryScratch::default();
         params.build_vertices(&mut scratch);

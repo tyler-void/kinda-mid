@@ -27,6 +27,14 @@ macro_rules! visualization_widget {
         $widget:ident, $state:ty, $($update:ident,)?
         |$this:ident, $renderer:ident, $theme:ident, $bounds:ident| $draw:block
     ) => {
+        $crate::visuals::visualization_widget!(
+            $widget, $state, $($update,)? |$this, $renderer, $theme, $bounds, _viewport| $draw
+        );
+    };
+    (
+        $widget:ident, $state:ty, $($update:ident,)?
+        |$this:ident, $renderer:ident, $theme:ident, $bounds:ident, $viewport:ident| $draw:block
+    ) => {
         $crate::visuals::visualization_widget!($widget<M>, $state, {
             $($crate::macros::widget_method!(update M; this; _, event, layout, cursor, _, _, shell, _ => {
                 if this.state.borrow_mut().$update(event, cursor, layout.bounds()) {
@@ -35,7 +43,7 @@ macro_rules! visualization_widget {
                 }
             });)?
 
-            $crate::macros::widget_method!(draw $this; _, $renderer, $theme, _, layout, _, _ => {
+            $crate::macros::widget_method!(draw $this; _, $renderer, $theme, _, layout, _, $viewport => {
                 use iced_wgpu::primitive::Renderer as _;
                 let $bounds = layout.bounds();
                 $draw
