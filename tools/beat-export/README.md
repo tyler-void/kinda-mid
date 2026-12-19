@@ -74,6 +74,13 @@ The streaming design needs one pass per 20 ms frame: 13x (1 thread) and 5x (4 th
 budget. In torch, 89% of a pass is the frontend (its partial transformers run time-attention per
 frequency row, 32 + 16 + 8 rows, over the whole window); the transformer is 11%.
 
+**That is the model, not the export.** The paper (Juhasz, Widmer, Schlüter, [arXiv 2611.34277](https://arxiv.org/abs/2611.34277),
+ISMIR 2026) presents "a competitive online model (but not yet a real-time implementation)" and says
+a real-time one needs "the intermediate representations of the model's convolutions and
+transformers ... cached and reused, ideally in a compiled language". Its RTF 0.05 for Live Zero (one
+thread of a Ryzen 5 7600) is processing time over audio duration, window by window, not a pass per
+frame; 262 ms per 10.24 s window here is ~0.026 counted the same way.
+
 **KV cache: exports, but is wrong and would not be fast enough.** The repo's cache path exports
 (8.93 MB, 18 cache tensors in and out, checker ok) but differs from torch by ~8-9 logits even at
 the frame it was traced on. The tracer flagged shape- and stride-dependent branches in the cache
