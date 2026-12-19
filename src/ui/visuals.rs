@@ -30,10 +30,18 @@ pub struct VisualsPage {
     grid: Vec<VisualSlot>,
     arrangement: Arrangement,
     share: u16,
-    // Some while a lit backdrop is on; the flag picks the lava lamp over the Halo.
+    // Some while a lit backdrop is on; `look` says how it is drawn.
     halo: Option<RefCell<HaloState>>,
-    lava: bool,
+    look: LitBackdrop,
     hovered_pane: Option<Pane>,
+}
+
+/// How a lit backdrop is drawn: the lava lamp or the Halo, coloured by the chord being played or
+/// in 0.1's colours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LitBackdrop {
+    pub lava: bool,
+    pub chroma: bool,
 }
 
 /// How the main window arranges its visuals; the bar always uses a row.
@@ -54,7 +62,7 @@ impl VisualsPage {
             arrangement: Arrangement::Row,
             share: 60,
             halo: None,
-            lava: false,
+            look: LitBackdrop::default(),
             hovered_pane: None,
         }
     }
@@ -108,15 +116,16 @@ impl VisualsPage {
             .find(|slot| slot.kind() == VisualKind::Spectrum)
             .map(|slot| &slot.content);
         // The grain goes last, over every layer, as grain on a print does.
-        stack![halo(state, spectrum, self.lava), visuals, grain()].into()
+        let LitBackdrop { lava, chroma } = self.look;
+        stack![halo(state, spectrum, lava, chroma), visuals, grain()].into()
     }
 
-    /// Turns the lit backdrop on (`Some(lava)`) or off; it keeps its clock while it stays on.
-    pub(in crate::ui) fn set_halo(&mut self, backdrop: Option<bool>) {
+    /// Turns the lit backdrop on (`Some`) or off; it keeps its clock while it stays on.
+    pub(in crate::ui) fn set_halo(&mut self, backdrop: Option<LitBackdrop>) {
         if backdrop.is_some() != self.halo.is_some() {
             self.halo = backdrop.map(|_| RefCell::default());
         }
-        self.lava = backdrop == Some(true);
+        self.look = backdrop.unwrap_or_default();
     }
 
     fn visuals_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {

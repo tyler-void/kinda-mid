@@ -545,6 +545,34 @@ impl<const STAGES: usize> ThreeBand<STAGES> {
     }
 }
 
+/// The twelve pitch classes, C first.
+pub const PITCH_CLASSES: usize = 12;
+/// The span the chroma listens to (Hz): from the bass's low C up through most melodies'
+/// harmonics, above which cymbals and sibilance would only add noise.
+pub const CHROMA_RANGE_HZ: (f32, f32) = (65.0, 4_200.0);
+
+/// The energy of each pitch class (C, C#, ... B) in one spectrum. Each bin within
+/// `CHROMA_RANGE_HZ` joins the class of its nearest equal-tempered semitone (A = 440 Hz),
+/// weighted by its magnitude (the square root of its power), so a loud partial counts without
+/// drowning the rest. `db` holds each bin's level at the frequencies in `bins` (Hz); bins at or
+/// under `floor_db` are silent.
+pub fn chroma(bins: &[f32], db: &[f32], floor_db: f32) -> [f32; PITCH_CLASSES] {
+    let mut classes = [0.0; PITCH_CLASSES];
+    let (low, high) = CHROMA_RANGE_HZ;
+    let end = bins.partition_point(|&f| f <= high).min(db.len());
+    let start = bins.partition_point(|&f| f < low).min(end);
+    let sounding = bins[start..end]
+        .iter()
+        .zip(&db[start..end])
+        .filter(|&(_, &level)| level > floor_db);
+    for (&f, &level) in sounding {
+        // Semitones from A, then A is class 9.
+        let semitone = (12.0 * (f / 440.0).log2()).round() as i32 + 9;
+        classes[semitone.rem_euclid(PITCH_CLASSES as i32) as usize] += 10f32.powf(level / 20.0);
+    }
+    classes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,5 +706,37 @@ mod tests {
         used.process([1.0, -1.0]);
         used.clear();
         assert_eq!(used.process([0.25, 0.5]), fresh.process([0.25, 0.5]));
+    }
+
+    #[test]
+    fn chroma_gathers_a_triad_and_its_octaves_into_three_classes() {
+        // The spectrum's own grid: a 16 384-point FFT at 48 kHz, every bin at the -120 dB floor.
+        let bins: Vec<f32> = (0..8_192).map(|k| k as f32 * 48_000.0 / 16_384.0).collect();
+        let mut db = vec![-120.0; bins.len()];
+        let mut sound = |hz: f32, level: f32| {
+            let nearest = (hz * 16_384.0 / 48_000.0).round() as usize;
+            db[nearest] = level;
+        };
+        // C major in two octaves (C3 E3 G3, C4 E4 G4), plus a cymbal far above the range and a
+        // rumble below it, which must not count.
+        for hz in [130.81, 164.81, 196.0, 261.63, 329.63, 392.0] {
+            sound(hz, -20.0);
+        }
+        sound(8_000.0, 0.0);
+        sound(40.0, 0.0);
+        let classes = chroma(&bins, &db, -120.0);
+        let amplitude = 10f32.powf(-20.0 / 20.0);
+        for (class, &energy) in classes.iter().enumerate() {
+            let expected = if [0, 4, 7].contains(&class) {
+                2.0 * amplitude
+            } else {
+                0.0
+            };
+            assert!((energy - expected).abs() < 1e-6, "class {class}: {energy}");
+        }
+        // Silence, and mismatched or empty inputs, give nothing.
+        assert_eq!(chroma(&bins, &vec![-120.0; bins.len()], -120.0), [0.0; 12]);
+        assert_eq!(chroma(&bins, &db[..10], -120.0), [0.0; 12]);
+        assert_eq!(chroma(&[], &[], -120.0), [0.0; 12]);
     }
 }

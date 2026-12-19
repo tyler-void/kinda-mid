@@ -7,6 +7,7 @@ use super::processor::{
 use super::render::{
     RAMP_SIZE, SpectrumParams, cartesian_to_normalized, interpolate, normalized_to_cartesian,
 };
+use crate::dsp::{PITCH_CLASSES, chroma};
 use crate::persistence::settings::SpectrumSettings;
 use crate::util::audio::{Channel, FrequencyScale, WindowKind, fmt_freq, smoothing_weight};
 use crate::util::color::{color_to_rgba, with_alpha};
@@ -86,6 +87,8 @@ crate::macros::default_struct! {
         voices: [f32; 3] = [0.0; 3],
         // The mids in fine detail for the backdrop's strings, low to high, 0..1 like `voices`.
         mid_detail: [f32; MID_DETAIL] = [0.0; MID_DETAIL],
+        // The pitch classes' energies (C first) for the backdrop's chord colours, unsmoothed.
+        chroma: [f32; PITCH_CLASSES] = [0.0; PITCH_CLASSES],
         // Each voice's own automatic gain, so it swings fully whatever the mix's loudness.
         gains: [VoiceGain; 3] = [VoiceGain::default(); 3],
         attacks: BassAttack = BassAttack::default(),
@@ -141,6 +144,12 @@ impl SpectrumState {
         self.mid_detail
     }
 
+    /// The energy of each pitch class (C first) in the latest spectrum, from the primary
+    /// trace's unweighted levels: what the backdrop's chord estimate listens to.
+    pub(in crate::visuals) fn chroma(&self) -> [f32; PITCH_CLASSES] {
+        self.chroma
+    }
+
     /// Lets the curve sink below the plot's floor into the lower `below` share of the widget,
     /// instead of resting on the floor; 0 keeps the plot filling the widget.
     pub(crate) fn set_overflow(&mut self, below: f32) {
@@ -190,6 +199,7 @@ impl SpectrumState {
         self.eases = [BandEase::default(), BandEase::default()];
         self.voices = [0.0; 3];
         self.mid_detail = [0.0; MID_DETAIL];
+        self.chroma = [0.0; PITCH_CLASSES];
         self.gains = [VoiceGain::default(); 3];
         self.attacks = BassAttack::default();
         self.peak = None;
@@ -314,6 +324,11 @@ impl SpectrumState {
                 0.0
             }
         });
+        // Harmony is read unweighted: A-weighting would thin the bass notes that carry the root.
+        self.chroma = slots
+            .iter()
+            .find_map(|slot| Some(trace_db(&snap.traces[(*slot)?], SpectrumWeightingMode::Raw)))
+            .map_or([0.0; PITCH_CLASSES], |db| chroma(bins, db, snap.floor_db));
         let (settings, db_range, lowest) = (&self.settings, self.db_range, self.lowest());
 
         for ((((points, spare), trace), weighting), bands) in self

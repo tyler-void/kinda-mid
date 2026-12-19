@@ -78,6 +78,9 @@ lossy::settings_struct! {
         pub spectrum_share: SpectrumShare = SpectrumShare::must(DEFAULT_SPECTRUM_SHARE),
         #[serde(skip_serializing_if = "is_plain")]
         pub backdrop: Backdrop = Backdrop::Plain,
+        // Chord colours: a lit backdrop takes the colours of the chord being played.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pub chroma: bool = false,
     }
 }
 
@@ -176,6 +179,20 @@ mod tests {
         // Out of range is dropped to the default, not clamped into a surprise.
         let wild = load(serde_json::json!({"main_window": {"spectrum_share": 99}})).main_window;
         assert_eq!(wild.spectrum_share.get(), 60);
+    }
+
+    #[test]
+    fn chord_colours_are_off_by_default_and_written_only_when_on() {
+        let defaults = load(serde_json::json!({})).main_window;
+        assert!(!defaults.chroma);
+        let written = serde_json::to_value(defaults).unwrap();
+        assert!(written.get("chroma").is_none(), "{written}");
+        let on = load(serde_json::json!({"main_window": {"backdrop": "halo", "chroma": true}}));
+        assert!(on.main_window.chroma);
+        assert_eq!(
+            serde_json::to_value(on.main_window).unwrap()["chroma"],
+            true
+        );
     }
 
     #[test]
