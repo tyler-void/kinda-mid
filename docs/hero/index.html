@@ -1,0 +1,234 @@
+<!doctype html>
+<!--
+  kinda-mid's hero: a glass vessel turned on a lathe, its profile a real spectrum (spectrum.json:
+  the README demo track at its drop, measured the way kinda-mid's Smooth mode measures it), with the lava
+  backdrop's wax floating inside. three.js draws the glass and wax, SVG the scale engraved beside
+  it (placed by projecting the vessel's own points), and the grain is kinda-mid's own (the hash
+  in src/visuals/render/shaders/grain.wgsl). Render with: uv run --with playwright python render.py
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>kinda-mid hero</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; background: #11111b; }
+  #stage { position: relative; width: 1280px; height: 640px; overflow: hidden; background: #11111b; }
+  #stage > * { position: absolute; inset: 0; }
+  canvas, svg { display: block; width: 1280px; height: 640px; }
+  svg text { font-family: "Cartograph CF", "JetBrainsMono Nerd Font", monospace; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <svg id="ink" viewBox="0 0 1280 640"></svg>
+  <canvas id="grain"></canvas>
+</div>
+<script type="module">
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
+
+// ?square: the avatar, 640x640, the vessel alone (text cannot be read at avatar size).
+const SQUARE = new URLSearchParams(location.search).has("square");
+const W = SQUARE ? 640 : 1280, H = 640, DPR = 2;
+for (const node of [document.getElementById("stage"), ...document.querySelectorAll("canvas, svg")]) {
+  node.style.width = `${W}px`;
+}
+document.getElementById("ink").setAttribute("viewBox", `0 0 ${W} ${H}`);
+const MOCHA = {
+  crust: 0x11111b, pink: 0xf5c2e7, lavender: 0xb4befe, mauve: 0xcba6f7,
+  peach: 0xfab387, flamingo: 0xf2cdcd, teal: 0x94e2d5, text: 0xcdd6f4, overlay: 0x7f849c,
+};
+const spectrum = await (await fetch("spectrum.json")).json();
+
+// --- The vessel: radius from the spectrum, bass at the base, treble at the lip. -------------
+const HEIGHT = 4.2, R_MIN = 0.32, R_GAIN = 1.05, FOOT = 0.18;
+const yOf = (i) => FOOT + (i / (spectrum.level.length - 1)) * HEIGHT;
+const rOf = (i) => R_MIN + R_GAIN * spectrum.level[i];
+const outer = [new THREE.Vector2(0.0, 0.0), new THREE.Vector2(rOf(0) * 0.9, 0.0),
+  new THREE.Vector2(rOf(0), FOOT * 0.6)];
+spectrum.level.forEach((_, i) => outer.push(new THREE.Vector2(rOf(i), yOf(i))));
+// A thin lip, then the inside wall back down: glass with thickness.
+const WALL = 0.045;
+const lip = outer[outer.length - 1];
+const inner = [new THREE.Vector2(lip.x - WALL, lip.y)];
+for (let i = spectrum.level.length - 1; i >= 0; i--) inner.push(new THREE.Vector2(Math.max(rOf(i) - WALL, 0.02), yOf(i)));
+inner.push(new THREE.Vector2(0.0, FOOT));
+const profile = outer.concat(inner);
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById("gl"), antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(DPR);
+renderer.setSize(W, H, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
+renderer.setClearColor(MOCHA.crust);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.9;
+
+const camera = new THREE.PerspectiveCamera(24, W / H, 0.1, 100);
+// The vessel sits in the left of the frame; the camera looks a little up at it, as at a lamp on a desk.
+camera.position.set(SQUARE ? 0.12 : 3.1, 2.35, 13.2);
+camera.lookAt(SQUARE ? 0.12 : 3.1, 2.45, 0);
+
+const vessel = new THREE.Group();
+vessel.position.set(0.0, -0.05, 0);
+vessel.rotation.z = -0.035; // set down by hand, not on a ruler
+scene.add(vessel);
+
+const glass = new THREE.Mesh(
+  new THREE.LatheGeometry(profile, 160),
+  new THREE.MeshPhysicalMaterial({
+    // Near-clear glass: a lavender tint or a short attenuation dyes the wax behind it.
+    color: 0xf2f3ff, transmission: 1, thickness: 0.3, roughness: 0.035, ior: 1.46,
+    metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, attenuationColor: new THREE.Color(MOCHA.flamingo),
+    attenuationDistance: 9, specularIntensity: 1, side: THREE.DoubleSide, transparent: true,
+  }),
+);
+vessel.add(glass);
+
+// --- The wax: the lava backdrop's metaballs, held inside the glass. --------------------------
+// Two cubes, each scaled evenly so the balls stay round: a heavy pool in the bass, where the
+// kick swells the wax, and a few drops risen into the mids and treble.
+const waxMaterial = new THREE.MeshPhysicalMaterial({
+  vertexColors: true, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.25,
+  emissive: 0x1a0f15, emissiveIntensity: 1, sheen: 1, sheenColor: new THREE.Color(MOCHA.flamingo),
+});
+const rAtY = (y) => rOf(Math.max(0, Math.min(spectrum.level.length - 1,
+  Math.round(((y - FOOT) / HEIGHT) * (spectrum.level.length - 1)))));
+function waxCube(bottom, size, balls) {
+  const cube = new MarchingCubes(64, waxMaterial, false, true, 60000);
+  cube.scale.setScalar(size / 2);
+  cube.position.set(0, bottom + size / 2, 0);
+  cube.reset();
+  for (const [x, y, z, strength, hex] of balls) {
+    // keep each ball off the glass: its centre stays inside the wall at its height
+    const worldY = bottom + y * size;
+    const room = Math.max(0.02, (rAtY(worldY) - 0.06 - Math.sqrt(strength / 12) * size) / size);
+    const clamp = (v) => 0.5 + Math.max(-room, Math.min(room, v - 0.5));
+    cube.addBall(clamp(x), y, clamp(z), strength, 12, new THREE.Color(hex));
+  }
+  cube.update();
+  vessel.add(cube);
+}
+waxCube(FOOT - 0.02, 2.1, [
+  [0.50, 0.14, 0.50, 1.40, MOCHA.peach], [0.40, 0.30, 0.55, 0.70, MOCHA.peach],
+  [0.58, 0.36, 0.46, 0.62, MOCHA.flamingo], [0.47, 0.58, 0.52, 0.55, MOCHA.pink],
+  [0.53, 0.76, 0.49, 0.34, MOCHA.pink],
+]);
+waxCube(FOOT + 2.1, 2.1, [
+  // inside 0.3-0.75 of each cube: a ball near a face is cut flat by it
+  [0.44, 0.32, 0.55, 0.55, MOCHA.mauve], [0.58, 0.55, 0.47, 0.44, MOCHA.mauve],
+  [0.48, 0.74, 0.52, 0.32, MOCHA.teal],
+]);
+
+// --- Light: a bulb in the base, a cool key from the left, a pink rim from behind. ----------
+const bulb = new THREE.PointLight(MOCHA.peach, 12, 6, 1.6);
+bulb.position.set(0, 0.25, 0);
+vessel.add(bulb);
+const key = new THREE.DirectionalLight(MOCHA.lavender, 1.4);
+key.position.set(-5, 6, 6);
+scene.add(key);
+const rim = new THREE.DirectionalLight(MOCHA.pink, 2.2);
+rim.position.set(4, 3, -6);
+scene.add(rim);
+scene.add(new THREE.HemisphereLight(0x313244, MOCHA.crust, 0.6));
+// A cool edge from behind on the left, so the glass's outline reads against the crust.
+const edge = new THREE.DirectionalLight(MOCHA.lavender, 1.6);
+edge.position.set(-6, 2, -5);
+scene.add(edge);
+
+renderer.render(scene, camera);
+
+// --- Ink: the scale engraved beside the glass, from the vessel's projected points. ----------
+if (!SQUARE) {
+const svg = document.getElementById("ink");
+const NS = "http://www.w3.org/2000/svg";
+const el = (name, attrs, text) => {
+  const node = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  svg.appendChild(node);
+  return node;
+};
+vessel.updateMatrixWorld(true);
+const toScreen = (x, y) => {
+  const p = new THREE.Vector3(x, y, 0).applyMatrix4(vessel.matrixWorld).project(camera);
+  return [(p.x + 1) / 2 * W, (1 - p.y) / 2 * H];
+};
+const hz = spectrum.hz;
+const indexAt = (f) => {
+  const t = Math.log(f / hz[0]) / Math.log(hz[hz.length - 1] / hz[0]);
+  return t * (hz.length - 1);
+};
+const edgeAt = (f) => {
+  const u = indexAt(f), i = Math.min(Math.floor(u), hz.length - 2), t = u - i;
+  const r = rOf(i) * (1 - t) + rOf(i + 1) * t;
+  const y = FOOT + (u / (hz.length - 1)) * HEIGHT;
+  return { edge: toScreen(r, y), axis: toScreen(1.62, y) };
+};
+const label = (f) => f >= 1000 ? `${f / 1000}k` : `${f}`;
+// Ticks run from the glass's right edge out to a common axis, so the profile reads as a chart.
+for (const f of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+  const { edge, axis } = edgeAt(f);
+  const major = [20, 100, 1000, 10000, 20000].includes(f);
+  el("line", { x1: edge[0] + 6, y1: edge[1], x2: axis[0] + (major ? 18 : 10), y2: axis[1],
+    stroke: "#7f849c", "stroke-width": major ? 0.9 : 0.6, "stroke-opacity": major ? 0.75 : 0.45 });
+  if (major) el("text", { x: axis[0] + 24, y: axis[1] + 3.5, fill: "#a6adc8", "font-size": 10.5,
+    "letter-spacing": 0.3 }, f === 20 ? "20 Hz" : f === 20000 ? "20 kHz" : label(f));
+}
+// The mids, 250 Hz to 4 kHz: what the name half means.
+const lo = edgeAt(250).axis, hi = edgeAt(4000).axis;
+const bx = Math.max(lo[0], hi[0]) + 62;
+el("path", { d: `M ${bx - 6} ${lo[1]} H ${bx} V ${hi[1]} H ${bx - 6}`, fill: "none",
+  stroke: "#f5c2e7", "stroke-width": 1.4, "stroke-linecap": "round" });
+el("text", { x: bx + 9, y: (lo[1] + hi[1]) / 2 + 4, fill: "#f5c2e7", "font-size": 13,
+  "font-weight": 700 }, "mid");
+
+// --- Words. --------------------------------------------------------------------------------
+const tx = 612;
+el("text", { x: tx, y: 286, fill: "#cdd6f4", "font-size": 92, "font-weight": 800,
+  "letter-spacing": -3 }, "kinda-mid");
+el("text", { x: tx + 4, y: 330, fill: "#bac2de", "font-size": 21, "font-weight": 400 },
+  "audio meters that move with the music");
+el("text", { x: tx + 4, y: 362, fill: "#7f849c", "font-size": 14 },
+  "Linux · Windows · PipeWire and WASAPI");
+el("text", { x: tx + 4, y: 590, fill: "#6c7086", "font-size": 10.5 },
+  "Turned from a real spectrum: the drop of kinda-mid\u2019s demo track, as the app measures it.");
+}
+
+// --- Grain: kinda-mid's own (grain.wgsl), white specks locked to device pixels, over all. --
+const g = document.getElementById("grain");
+g.width = W * DPR; g.height = H * DPR;
+const ctx = g.getContext("2d");
+const img = ctx.createImageData(g.width, g.height);
+const fract = (v) => v - Math.floor(v);
+for (let y = 0; y < g.height; y++) {
+  for (let x = 0; x < g.width; x++) {
+    let qx = fract(x * 0.1031), qy = fract(y * 0.1030);
+    const d = qx * (qy + 33.33) + qy * (qx + 33.33);
+    qx += d; qy += d;
+    const h = fract((qx + qy) * qx);
+    const speck = Math.min(Math.max(h * 1.8 - 0.75, 0), 1) * 0.05;
+    const k = (y * g.width + x) * 4;
+    img.data[k] = img.data[k + 1] = img.data[k + 2] = 255;
+    img.data[k + 3] = Math.round(speck * 255);
+  }
+}
+ctx.putImageData(img, 0, 0);
+
+await document.fonts.ready;
+window.__heroReady = true;
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 **Audio meters for Linux and Windows that move with the music.**
 
-![kinda-mid playing: a smooth pink spectrum curve rising toward the treble over violet lava-lamp wax, a lavender ridgeline mouth beneath it, a teal blob on the right, and an oscilloscope trace and a stereometer dot cloud along the bottom](https://github.com/user-attachments/assets/4e7aeb68-a0db-4dbf-b16d-5f39956874fa)
+![kinda-mid: a glass vessel turned on a lathe from a real spectrum, with lava-lamp wax in peach, pink, mauve and teal inside, a frequency scale from 20 Hz to 20 kHz engraved beside it with the mids marked, and the words kinda-mid, audio meters that move with the music](https://github.com/user-attachments/assets/12d1d76c-641a-430e-aa4f-92253ce012bf)
 
 https://github.com/user-attachments/assets/665f20dc-9795-4c29-aa73-617999b0abfd
 
