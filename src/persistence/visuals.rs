@@ -295,11 +295,14 @@ visual_settings!(StereometerSettings from StereometerConfig {
     rotation: EighthTurns = EighthTurns::must(-1), flip: bool = true, unipolar: bool = true,
     correlation_meter: CorrelationMeterMode = CorrelationMeterMode::default(),
     correlation_meter_side: CorrelationMeterSide = CorrelationMeterSide::default(),
+    // StereoField: each band's dots in its own colour with a short trail, and the half-disc's
+    // rim as the loudness and correlation meter in place of the bar. Off is 0.1.
+    field: bool = false,
 });
 
 impl StereometerSettings {
     pub(crate) fn bands(&self) -> StereometerBands {
-        if self.mode == StereometerMode::DotCloudBands {
+        if self.field || self.mode == StereometerMode::DotCloudBands {
             StereometerBands::Points
         } else if self.correlation_meter == CorrelationMeterMode::MultiBand {
             StereometerBands::Correlations
@@ -321,6 +324,31 @@ mod tests {
 
     fn load(value: Value) -> VisualSettings {
         lossy::settings(value, "visuals", VisualSettings::read_fields)
+    }
+
+    #[test]
+    fn stereometer_field_is_off_by_default_and_persists() {
+        let stereometer = |settings: &VisualSettings| {
+            let VisualConfig::Stereometer(config) = settings.config(VisualKind::Stereometer) else {
+                panic!("expected stereometer settings");
+            };
+            config
+        };
+        let mut settings = load(json!({"modules": {"stereometer": {"enabled": true}}}));
+        let config = stereometer(&settings);
+        assert!(!config.field);
+        settings.set_config(VisualConfig::Stereometer(StereometerSettings {
+            field: true,
+            mode: StereometerMode::DotCloud,
+            correlation_meter: CorrelationMeterMode::SingleBand,
+            ..config
+        }));
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(saved["modules"]["stereometer"]["config"]["field"], true);
+        let loaded = stereometer(&load(saved));
+        assert!(loaded.field);
+        // The field splits its own bands, whatever the mode and meter.
+        assert_eq!(loaded.bands(), StereometerBands::Points);
     }
 
     #[test]

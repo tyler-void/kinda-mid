@@ -174,6 +174,7 @@ visuals! {
         stereometer::StereometerProcessor, StereometerState;
         config(cfg) {
             cfg.bands = set.bands();
+            cfg.field = set.field;
         };
         apply(p, s, set);
 

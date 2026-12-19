@@ -513,8 +513,13 @@ pub struct ThreeBand<const STAGES: usize> {
 
 impl<const STAGES: usize> ThreeBand<STAGES> {
     pub fn new(sample_rate: SampleRate) -> Self {
-        let [low, above_low] = Biquad::low_high(sample_rate.hz(), BAND_SPLITS_HZ[0]);
-        let [mid, high] = Biquad::low_high(sample_rate.hz(), BAND_SPLITS_HZ[1]);
+        Self::with_splits(sample_rate, BAND_SPLITS_HZ)
+    }
+
+    // The same bands split at other edges, low to high.
+    pub fn with_splits(sample_rate: SampleRate, [low_hz, high_hz]: [f32; 2]) -> Self {
+        let [low, above_low] = Biquad::low_high(sample_rate.hz(), low_hz);
+        let [mid, high] = Biquad::low_high(sample_rate.hz(), high_hz);
         Self {
             filters: [low, above_low, mid, high].map(|filter| [filter; STAGES]),
         }
