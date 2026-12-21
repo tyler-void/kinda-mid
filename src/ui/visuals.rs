@@ -57,11 +57,13 @@ pub enum Arrangement {
     Open,
 }
 
-/// The open floor: the spectrum's floor at 56% of the height (0.1 stacked: 60%), the scope's
-/// baseline at 80% (it fills the bottom 40%), the stereometer a half-disc of radius 330 px in a
-/// 1440-px-tall window (a band that share of the height tall, at the bottom).
+/// The open floor, in px of a 1440-px-tall window (each a share of the height): the spectrum's
+/// floor at 56% (0.1 stacked: 60%); the stereometer a half-disc of radius 330 (a band that tall,
+/// at the bottom), so its dome tops out at 1110; the scope's lane 680-1100, ending just above
+/// the dome so a full swing never reaches it, its baseline at 890 (62%), under the spectrum's
+/// floor.
 const OPEN_SHARE: u16 = 56;
-const OPEN_SCOPE_SHARE: u16 = 40;
+const OPEN_SCOPE_LANE: [u16; 2] = [680, 1100];
 const OPEN_STEREO_RADIUS: u16 = 330;
 const OPEN_REFERENCE_HEIGHT: u16 = 1440;
 
@@ -184,7 +186,7 @@ impl VisualsPage {
     }
 
     /// The open floor: three layers over the window, back to front: the spectrum (its plot in
-    /// the top 56%), the stereometer's band at the bottom, the scope across the bottom 40%.
+    /// the top 56%), the stereometer's band at the bottom, the scope's lane just above its dome.
     fn open_floor_view(&self) -> Element<'_, VisualsMessage> {
         let find = |kind| self.panes.iter().find(|slot| slot.kind() == kind);
         // The spectrum spans the window, as the stacked layout's top does; its plot (and floor)
@@ -204,10 +206,12 @@ impl VisualsPage {
             spectrum,
             open_layer(
                 find(VisualKind::Stereometer),
-                OPEN_STEREO_RADIUS,
-                OPEN_REFERENCE_HEIGHT
+                [
+                    OPEN_REFERENCE_HEIGHT - OPEN_STEREO_RADIUS,
+                    OPEN_REFERENCE_HEIGHT
+                ],
             ),
-            open_layer(find(VisualKind::Oscilloscope), OPEN_SCOPE_SHARE, 100),
+            open_layer(find(VisualKind::Oscilloscope), OPEN_SCOPE_LANE),
         ]
         .into()
     }
@@ -303,18 +307,22 @@ impl VisualsPage {
 }
 
 /// One layer of the open floor: `slot` in the bottom `share` of `of` parts of the window's height.
-fn open_layer(slot: Option<&VisualSlot>, share: u16, of: u16) -> Element<'_, VisualsMessage> {
+fn open_layer(slot: Option<&VisualSlot>, [top, bottom]: [u16; 2]) -> Element<'_, VisualsMessage> {
     let Some(slot) = slot else {
         return Space::new().into();
     };
     let area = mouse_area(container(visual_area(&slot.content)).width(Length::Fill))
         .on_enter(VisualsMessage::PaneHovered(Some(slot.kind())))
         .on_exit(VisualsMessage::PaneHovered(None));
-    column![
-        Space::new().height(Length::FillPortion(of - share)),
-        container(area)
-            .width(Length::Fill)
-            .height(Length::FillPortion(share)),
-    ]
-    .into()
+    // Rows `top`..`bottom` of OPEN_REFERENCE_HEIGHT, as shares of the window's height. A gap
+    // of no rows is left out: a FillPortion(0) child once kept a layer from drawing at all.
+    let gap = |rows: u16| (rows > 0).then(|| Space::new().height(Length::FillPortion(rows)));
+    let lane = container(area)
+        .width(Length::Fill)
+        .height(Length::FillPortion(bottom - top));
+    column![]
+        .push(gap(top))
+        .push(lane)
+        .push(gap(OPEN_REFERENCE_HEIGHT - bottom))
+        .into()
 }
