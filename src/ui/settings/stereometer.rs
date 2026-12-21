@@ -6,6 +6,7 @@ use crate::persistence::settings::StereometerSettings;
 use crate::ui::widgets::{SliderRange, chip, pick, toggle};
 use crate::visuals::options::{
     self, CorrelationMeterMode, CorrelationMeterSide, StereometerMode, StereometerScale,
+    Takens as TakensOption,
 };
 
 const ROTATION_RANGE: SliderRange = SliderRange::new(
@@ -30,6 +31,7 @@ settings_messages!(pane, settings, value {
     Flip(bool) => set(&mut settings.flip, value);
     Unipolar(bool) => set(&mut settings.unipolar, value);
     Field(bool) => set(&mut settings.field, value);
+    Takens(TakensOption) => set(&mut settings.takens, value);
     Mode(StereometerMode) => set(&mut settings.mode, value);
     Scale(StereometerScale) => set(&mut settings.scale, value);
     CorrelationMeter(CorrelationMeterMode) => set(&mut settings.correlation_meter, value);
@@ -62,6 +64,7 @@ settings_view! {
             toggle("Flip", settings.flip, Flip);
             dot_mode.then(|| toggle("Unipolar", settings.unipolar, Unipolar));
             toggle("Field", settings.field, Field);
+            settings.field.then(|| pick("Takens", TakensOption::ALL, settings.takens, Takens));
             dot_mode.then(|| slider!(
                 "Dot size", settings.dot_radius.get(), DOT_RANGE, DotRadius, "{:.1} px"
             ));

@@ -10,7 +10,7 @@ use crate::util::audio::{
 use crate::visuals::options::{
     BandLayout, BarGap, CorrelationMeterMode, CorrelationMeterSide, DotRadius, EighthTurns,
     MeterMode, PeakLabelMode, PianoRollOverlay, ScopeStyle, ScrollSpeed, SpectrumDisplayMode,
-    SpectrumWeightingMode, StereometerMode, StereometerScale, WaveformColorMode,
+    SpectrumWeightingMode, StereometerMode, StereometerScale, Takens, WaveformColorMode,
     WaveformHistoryMode,
 };
 use crate::visuals::{
@@ -304,6 +304,8 @@ visual_settings!(StereometerSettings from StereometerConfig {
     // StereoField: each band's dots in its own colour with a short trail, and the half-disc's
     // rim as the loudness and correlation meter in place of the bar. Off is 0.1.
     field: bool = false,
+    // Takens (with the field): while the source is mono, the bass drawn as its delay embedding.
+    takens: Takens = Takens::Off,
 });
 
 impl StereometerSettings {

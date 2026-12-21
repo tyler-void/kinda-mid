@@ -172,9 +172,12 @@ crate::visuals::visualization_widget!(
         let base = params.field_base();
         renderer.draw_primitive(bounds, params);
 
-        // The field's only text: a faint L and R at the ends of the base, in the rim's ink.
+        // The field's only text: a faint L and R at the ends of the base, in the rim's ink. While
+        // the bass is drawn as its delay embedding (Takens: the source is mono), L and R mean
+        // nothing on that axis, so they fade out with it.
         if let Some((y, [left, right], left_is_l)) = base {
-            let color = state.palette[slot::CORR_CENTER];
+            let mono = state.field.map_or(0.0, |field| field.mono);
+            let color = state.palette[slot::CORR_CENTER].scale_alpha(1.0 - mono);
             let [l, r] = &state.side_labels;
             let (on_left, on_right) = if left_is_l { (l, r) } else { (r, l) };
             for (label, x, align_right) in [(on_left, left, false), (on_right, right, true)] {
