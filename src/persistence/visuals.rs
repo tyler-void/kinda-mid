@@ -263,9 +263,6 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
     // Smooth mode: spreads each band over one critical bandwidth (wide in the bass, narrow in
     // the treble), so the few FFT bins under a bass band stop flickering on their own.
     band_smoothing: bool = false,
-    // Smooth mode: a band whose level keeps rising sharply (a wobble, a roll) falls fast, so the
-    // line follows it; a steady band keeps `smooth_fall`.
-    adaptive_fall: bool = false,
     // Displayed frequency range. A maximum at or below the minimum means up to Nyquist.
     min_frequency: Finite = Finite::must(DISPLAY_MIN_HZ),
     max_frequency: Finite = Finite::must(0.0),
