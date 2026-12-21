@@ -102,6 +102,7 @@ settings_messages!(pane, settings, value {
     SmoothRise(f32) => settings.smooth_rise.set(value);
     SmoothFall(f32) => settings.smooth_fall.set(value);
     BandSmoothing(bool) => set(&mut settings.band_smoothing, value);
+    AdaptiveFall(bool) => set(&mut settings.adaptive_fall, value);
     AutoRange(bool) => set(&mut settings.auto_range, value);
     AutoRangeSpan(f32) => settings.auto_range_span_db.set(value);
     LineWidth(f32) => settings.line_width.set(value);
@@ -161,6 +162,7 @@ settings_view! {
         smooth.then(|| toggle(
             "Frequency smoothing", settings.band_smoothing, BandSmoothing
         ));
+        smooth.then(|| toggle("Adaptive fall", settings.adaptive_fall, AdaptiveFall));
         slider!("Noise floor", settings.floor_db.get(), DB_FLOOR_RANGE, FloorDb, "{:.0} dB");
         toggle("Automatic level range", settings.auto_range, AutoRange);
         settings.auto_range.then(|| slider!(

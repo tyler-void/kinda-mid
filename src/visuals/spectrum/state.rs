@@ -339,7 +339,13 @@ impl SpectrumState {
         );
         for (ease, bands) in self.eases.iter_mut().zip(&mut bands) {
             match bands {
-                Some(bands) => ease.apply(bands, snap.elapsed, ballistics, snap.floor_db),
+                Some(bands) => ease.apply(
+                    bands,
+                    snap.elapsed,
+                    ballistics,
+                    snap.floor_db,
+                    self.settings.adaptive_fall,
+                ),
                 None => *ease = BandEase::default(),
             }
         }
@@ -1261,6 +1267,8 @@ fn band_levels(
 struct BandEase {
     // Each band's drawn power (linear); 0 once it has settled into silence.
     levels: Vec<f64>,
+    // Adaptive fall: each band's rhythm, as measured from its own level.
+    rhythm: Vec<Rhythm>,
     // The first and last band centres, so a changed band layout starts afresh.
     span: (f32, f32),
 }
@@ -1272,6 +1280,7 @@ impl BandEase {
         dt: f32,
         (rise, fall): (f32, f32),
         capture_floor: f32,
+        adaptive: bool,
     ) {
         let span = match (bands.first(), bands.last()) {
             (Some(&(first, _)), Some(&(last, _))) => (first, last),
@@ -1286,6 +1295,7 @@ impl BandEase {
         };
         if (rise <= 0.0 && fall <= 0.0) || self.levels.len() != bands.len() || self.span != span {
             self.levels.clear();
+            self.rhythm = vec![Rhythm::default(); bands.len()];
             if rise > 0.0 || fall > 0.0 {
                 self.levels.extend(bands.iter().map(|&(_, db)| power(db)));
                 self.span = span;
@@ -1294,8 +1304,13 @@ impl BandEase {
         }
         let dt = dt.max(0.0);
         let floor = 10f64.powf(f64::from(capture_floor) / 10.0);
-        for (shown, band) in self.levels.iter_mut().zip(bands) {
+        for ((shown, band), rhythm) in self.levels.iter_mut().zip(bands).zip(&mut self.rhythm) {
             let wanted = power(band.1);
+            let fall = if adaptive {
+                rhythm.fall(band.1, dt, fall)
+            } else {
+                fall
+            };
             let time_constant = if wanted > *shown { rise } else { fall };
             *shown += (wanted - *shown) * f64::from(smoothing_weight(dt, time_constant));
             if *shown > floor {
@@ -1305,6 +1320,61 @@ impl BandEase {
                 *shown = wanted;
             }
         }
+    }
+}
+
+/// Adaptive fall: how much a band's own level is pulsing. A band that keeps rising sharply,
+/// several times a second (a wobble, a breakcore roll), falls fast so the line shows each swing;
+/// a steady band, and a merely noisy one, keeps the set fall (0.1's 220 ms falls about 20 dB/s,
+/// which at a 140 BPM eighth-note wobble leaves 2 of 24 dB on screen).
+///
+/// A rise counts when the band climbs `RISE_DB` above its recent trough, and only once until it
+/// falls back within `REARM_DB` of it, so one swing is one rise however many frames it spans.
+/// The trough follows the level down at once and drifts up at `TROUGH_DRIFT_DB_S`. The rises
+/// are counted with a one-second leak; between `PULSE_RATE.0` and `.1` rises a second the fall
+/// eases from the set one toward `FAST_FALL_S`, short enough (a 20 ms time constant) for a
+/// 140 BPM eighth-note swing to fall about 23 of its 24 dB before the next rise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rhythm {
+    trough: f32,
+    armed: bool,
+    rate: f32,
+}
+
+impl Default for Rhythm {
+    fn default() -> Self {
+        Self {
+            trough: f32::INFINITY,
+            armed: true,
+            rate: 0.0,
+        }
+    }
+}
+
+const RISE_DB: f32 = 3.0;
+const REARM_DB: f32 = 1.5;
+const TROUGH_DRIFT_DB_S: f32 = 12.0;
+const RATE_LEAK_S: f32 = 1.0;
+const PULSE_RATE: (f32, f32) = (1.5, 3.5);
+const FAST_FALL_S: f32 = 0.02;
+
+impl Rhythm {
+    /// The fall (s) for a band measured at `db` this frame, `dt` s after the last, set to `fall`.
+    fn fall(&mut self, db: f32, dt: f32, fall: f32) -> f32 {
+        self.rate *= (-dt / RATE_LEAK_S).exp();
+        if db.is_finite() {
+            self.trough = db.min(self.trough + TROUGH_DRIFT_DB_S * dt);
+            let above = db - self.trough;
+            if self.armed && above > RISE_DB {
+                self.rate += 1.0;
+                self.armed = false;
+            } else if above < REARM_DB {
+                self.armed = true;
+            }
+        }
+        let t = ((self.rate - PULSE_RATE.0) / (PULSE_RATE.1 - PULSE_RATE.0)).clamp(0.0, 1.0);
+        let pulsing = t * t * (3.0 - 2.0 * t);
+        fall + (FAST_FALL_S.min(fall) - fall) * pulsing
     }
 }
 
@@ -2248,7 +2318,7 @@ mod tests {
         let mut ys = Vec::new();
         for frame in 0..900 {
             let mut bands = vec![(16_000.0, if frame == 0 { -60.0 } else { f32::NEG_INFINITY })];
-            ease.apply(&mut bands, dt, (0.03, 0.22), capture);
+            ease.apply(&mut bands, dt, (0.03, 0.22), capture, false);
             let db = bands[0].1;
             let y = rest.y(
                 db.is_finite().then(|| level_down_to(db, db_range, -0.8)),
@@ -2273,6 +2343,62 @@ mod tests {
         assert!(in_fade >= 10, "{in_fade} frames in the fade");
     }
 
+    // One band eased at 94 updates a second (hop 512 at 48 kHz); the drawn dB, frame by frame.
+    fn eased(levels: &[f32], adaptive: bool) -> Vec<f32> {
+        let dt = 512.0 / 48_000.0;
+        let mut ease = BandEase::default();
+        levels
+            .iter()
+            .map(|&db| {
+                let mut bands = vec![(110.0, db)];
+                ease.apply(&mut bands, dt, (0.03, 0.22), -120.0, adaptive);
+                bands[0].1
+            })
+            .collect()
+    }
+
+    // The drawn swing (max - min, dB) over the last second.
+    fn last_second_swing(drawn: &[f32]) -> f32 {
+        let tail = &drawn[drawn.len() - 94..];
+        tail.iter().copied().fold(f32::MIN, f32::max)
+            - tail.iter().copied().fold(f32::MAX, f32::min)
+    }
+
+    #[test]
+    fn adaptive_fall_lets_a_wobble_show_its_swing() {
+        // A 24 dB square-ish wobble at 140 BPM eighth notes (about 4.7 swings a second), 6 s.
+        let dt = 512.0 / 48_000.0;
+        let wobble: Vec<f32> = (0..564)
+            .map(|i| {
+                let phase = (i as f32 * dt * 140.0 / 60.0 * 2.0).fract();
+                if phase < 0.5 { -20.0 } else { -44.0 }
+            })
+            .collect();
+        let set = last_second_swing(&eased(&wobble, false));
+        let adaptive = last_second_swing(&eased(&wobble, true));
+        assert!(set < 6.0, "the set 220 ms fall hides most of it: {set} dB");
+        assert!(
+            adaptive > 18.0,
+            "adaptive shows most of the 24 dB: {adaptive} dB"
+        );
+    }
+
+    #[test]
+    fn adaptive_fall_leaves_a_steady_noisy_band_alone() {
+        // A steady band with calm music's frame-to-frame noise (River Flows In You's raw bands
+        // jitter 0.77 dB RMS a frame: uniform +-1.3 dB), 6 s: no rhythm, so it falls as set.
+        let levels: Vec<f32> = (0..564)
+            .map(|i| {
+                -40.0
+                    + 1.3
+                        * ((i as f32 * 12.9898).sin() * 43_758.547)
+                            .rem_euclid(1.0)
+                            .mul_add(2.0, -1.0)
+            })
+            .collect();
+        assert_eq!(eased(&levels, true), eased(&levels, false));
+    }
+
     // Bins 0..=n at a 10 Hz spacing, every one at `db`.
     #[test]
     fn band_ease_rises_quickly_and_falls_at_a_steady_rate_in_db() {
@@ -2281,7 +2407,7 @@ mod tests {
         let dt = 1.0 / 60.0;
         let step = |ease: &mut BandEase, db: f32| {
             let mut bands = frame(db);
-            ease.apply(&mut bands, dt, (0.03, 0.22), floor);
+            ease.apply(&mut bands, dt, (0.03, 0.22), floor, false);
             bands[0].1
         };
 
@@ -2289,7 +2415,7 @@ mod tests {
         let mut ease = BandEase::default();
         for db in [-40.0, -10.0, -60.0] {
             let mut bands = frame(db);
-            ease.apply(&mut bands, dt, (0.0, 0.0), floor);
+            ease.apply(&mut bands, dt, (0.0, 0.0), floor, false);
             assert_eq!(bands, frame(db));
         }
 
