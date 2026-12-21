@@ -27,6 +27,7 @@ Tyler kept all nine deltas and the hierarchy rule. Each delta is an option, off 
 7. StereoField
 8. ChordColours
 9. MelodyThread (pitch from the mix for now; the isolated vocal later)
+10. Rosensweig (a third value of PannedSparks' `sparks` option; lava only)
 
 ---
 
@@ -191,3 +192,28 @@ The melody's pitch drips off the spectrum line, at the frequency where it was su
 
 **For Claude Code:** a pitch tracker in the DSP, plus a new layer in `src/visuals/spectrum/render.rs` that keeps a 3.4 s ring of points. Option `melody_thread: false` by default.
 
+---
+
+## Rosensweig
+
+The treble as a state of the wax itself: past a critical field, the lava's upward-facing surface breaks into a lattice of spikes, as a ferrofluid does under a magnet. No new object.
+
+**The idea:** tweeters carry ferrofluid in their voice-coil gap. Here the wax is that fluid and the treble is the magnet. Past a critical field, a ferrofluid surface jumps (hysteretically) from flat to a lattice of spikes: the Rosensweig or normal-field instability.
+
+**Sources:**
+- Cowley, M. D., and Rosensweig, R. E. (1967), "The interfacial stability of a ferromagnetic fluid", *Journal of Fluid Mechanics* 30(4): the instability.
+- Gollwitzer, C., Rehberg, I., and Richter, R. (2006), "Via hexagons to squares in ferrofluids: experiments on hysteretic surface transformations under variation of the normal magnetic field", [arXiv:nlin/0607059](https://arxiv.org/abs/nlin/0607059): the hysteretic jump from flat to spikes.
+- Gollwitzer, C., Matthies, G., Richter, R., Rehberg, I., and Tobiska, L. (2006), "The surface topography of a magnetic fluid: a quantitative comparison between experiment and numerical simulation", [arXiv:nlin/0604009](https://arxiv.org/abs/nlin/0604009): the spikes' shape. (First cited here as Richter & Barashenkov; their paper is [arXiv:nlin/0504009](https://arxiv.org/abs/nlin/0504009), "Two-dimensional solitons on the surface of magnetic fluids", on single spikes in the hysteretic regime.)
+
+**The delta**, each trait with one job (all numbers starting points, to tune by eye):
+- **Field strength** = the backdrop's treble envelope.
+- **Critical field with hysteresis** = the anti-flicker gate: spikes switch on above 0.35 and off only below 0.22. They appear with a finite height, as the real bifurcation does, but never inside one frame: eased in over the envelope family's 40 ms, out over 250 ms.
+- **Spacing is fixed** (a capillary length: 3% of the window's height) and anchored to the wax: the lattice is laid out from the centre of the blob that holds the wax under each spike, so spikes ride with it and never slide across it. When the bass swells a blob, it grows more spikes, not wider ones.
+- **Sharpness follows the field:** profile ((1 + cos 2πu) / 2)^k, k = 1 + 3.5 × field. Near threshold a soft bump (the fundamental mode), at full field a sharp cone. Height up to 1.5 × the spacing.
+- **The field is vertical:** spikes grow only where the surface faces up (weight clamp(n·up, 0, 1)^0.6), leaning up along n + 0.7·up. No urchin, no star.
+- **Stereo:** the field is stronger on the side the treble is panned to (PannedSparks' treble pan; × (1 + 0.5 × pan × side)), so the taller spikes show where the hats sit.
+- **Light:** a spike is all surface, so it takes the wax rim's sheen; and the sheen gathers at the tips: a rosewater band about 1.6 px wide (at 1440) along each spike's outline, alpha 0.10 + 0.75 × (height up the spike)^1.5.
+
+**Scope:** a third value of the `sparks` option ("glints" stays the default, "soft", now "rosensweig"); lava backdrop only, with the Halo it falls back to glints. 0.1 unchanged.
+
+**For Claude Code:** `src/visuals/rosensweig.rs` (the gate on the CPU, and a copy of the shape for its tests), `halo.rs` (the field and pan as uniforms), and `halo.wgsl`'s `lava()` (the field's gradient, the heaviest blob's centre, and the spikes). Option value `sparks: "rosensweig"`.

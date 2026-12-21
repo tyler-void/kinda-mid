@@ -13,6 +13,7 @@ use crate::persistence::settings::{
 use crate::persistence::settings::{BarAlignment, clamp_bar_height};
 use crate::ui::visuals::{Arrangement, LitBackdrop};
 use crate::ui::widgets::scroll_glow::ScrollGlow;
+use crate::visuals::halo::Treble;
 use crate::visuals::registry::VisualContent;
 use iced::{Size, Task, exit, window};
 #[cfg(target_os = "linux")]
@@ -312,7 +313,11 @@ impl UiApp {
         Some(LitBackdrop {
             lava,
             chroma: window.chroma,
-            soft_sparks: window.sparks == Sparks::Soft,
+            treble: match window.sparks {
+                Sparks::Glints => Treble::Glints,
+                Sparks::Soft => Treble::Soft,
+                Sparks::Rosensweig => Treble::Rosensweig,
+            },
         })
     }
 

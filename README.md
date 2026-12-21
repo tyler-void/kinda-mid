@@ -112,6 +112,10 @@ The look in the demo:
 ```
 
 - `main_window.backdrop`: `plain`, `halo` or `lava`.
+- `main_window.sparks`: how a lit backdrop shows the treble: `glints` (0.1),
+  `soft` (soft sparks where the treble sits left or right) or `rosensweig` (the
+  lava's wax breaks into spikes past a threshold, like a ferrofluid under a
+  magnet; lava only, glints on the Halo).
 - `smooth_rise` / `smooth_fall`: how fast a band rises and falls, in seconds
   (0 follows every frame, as Easy Effects does); 0.22 falls about 20 dB/s.
 - `band_smoothing`: spreads each band over one critical band of hearing.

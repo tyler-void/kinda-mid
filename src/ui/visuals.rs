@@ -4,7 +4,7 @@
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{SettingsHandle, WidthBasis};
 use crate::ui::widgets::pane_grid::{self, Content as PaneContent, Pane};
-use crate::visuals::halo::{HaloState, grain, halo};
+use crate::visuals::halo::{HaloState, Treble, grain, halo};
 use crate::visuals::registry::{VisualContent, VisualManager, VisualSlot};
 use iced::widget::{MouseArea, Space, column, container, mouse_area, stack, text};
 use iced::{Element, Length};
@@ -37,12 +37,12 @@ pub struct VisualsPage {
 }
 
 /// How a lit backdrop is drawn: the lava lamp or the Halo, coloured by the chord being played or
-/// in 0.1's colours, its treble as 0.1's glints or as soft sparks.
+/// in 0.1's colours, its treble as 0.1's glints, soft sparks or the wax's spikes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LitBackdrop {
     pub lava: bool,
     pub chroma: bool,
-    pub soft_sparks: bool,
+    pub treble: Treble,
 }
 
 /// How the main window arranges its visuals; the bar always uses a row.
@@ -134,11 +134,11 @@ impl VisualsPage {
         let LitBackdrop {
             lava,
             chroma,
-            soft_sparks,
+            treble,
         } = self.look;
         let open = self.arrangement == Arrangement::Open;
         stack![
-            halo(state, spectrum, lava, open, soft_sparks, chroma),
+            halo(state, spectrum, lava, open, treble, chroma),
             visuals,
             grain()
         ]

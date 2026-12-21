@@ -8,11 +8,13 @@ struct Halo {
     ground: vec4<f32>,
     // rgb and peak alpha of each light
     lights: array<vec4<f32>, 5>,
-    // time (s), bass energy (0..1), brightness (0..1), 1 when soft sparks replace the glints
+    // time (s), bass energy (0..1), brightness (0..1), how the treble shows: 0 glints (0.1),
+    // 1 soft sparks (drawn by sparks.wgsl), 2 the wax's spikes (Rosensweig)
     motion: vec4<f32>,
     // width, height of the drawn area in physical pixels; z = 1 for the lava lamp
     size: vec4<f32>,
-    // mid (voices) and treble envelopes, 0..1
+    // mid (voices) and treble envelopes, 0..1; the Rosensweig field (0..1, gated and eased on
+    // the CPU) and the treble's pan (-1 left .. 1 right)
     voices: vec4<f32>,
     // string and mote colours, cold to hot
     contours: array<vec4<f32>, 4>,
@@ -71,6 +73,23 @@ const LIP_ALPHA: f32 = 0.16;
 // moment, and the wax's rim gets a sheen. Never on the bare ground.
 const SPARKLE_SHARE: f32 = 0.015;
 const SPARKLE_ALPHA: f32 = 0.35;
+
+// Rosensweig (desk delta 10): past a critical field a ferrofluid's surface breaks into spikes.
+// The wax is the fluid, the treble the magnet (src/visuals/rosensweig.rs gates the field and
+// keeps these three equal to its own). Spikes stand a fixed lattice spacing apart (a share of
+// the height), anchored to the blob that holds the wax under them; they grow only where the
+// surface faces up, leaning up; sharper and taller with the field; taller on the side the
+// treble is panned to. Their tips catch the rim's sheen.
+const SPIKE_SPACING: f32 = 0.03;
+const SPIKE_HEIGHT: f32 = 1.5;
+const SPIKE_SHARPENING: f32 = 3.5;
+const SPIKE_FACING: f32 = 0.6;
+const SPIKE_LEAN: f32 = 0.7;
+const SPIKE_STEREO: f32 = 0.5;
+// The tips' sheen: Catppuccin Mocha rosewater, a band this share of the height wide (1.6 px at
+// 1440) along the spike's edge, alpha 0.10 + 0.75 x (how far up the spike)^1.5.
+const ROSEWATER: vec3<f32> = vec3<f32>(0.961, 0.878, 0.863);
+const TIP_BAND: f32 = 0.00111;
 
 const TAU: f32 = 6.2831853;
 // How much the bass swells the lights' radius and brightness.
@@ -243,6 +262,10 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     var field = 0.0;
     var tint = vec3<f32>(0.0);
     var alpha = 0.0;
+    // For the spikes: the field's gradient, and the centre of the blob that weighs most here.
+    var gradient = vec2<f32>(0.0);
+    var heaviest = 0.0;
+    var anchor = vec2<f32>(0.0);
     for (var i = 0u; i < 7u; i++) {
         let blob = BLOBS[i];
         let phase = TAU * time / blob[1] + blob[2];
@@ -255,6 +278,11 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
         let q = clamp(1.0 - dot(p - center, p - center) / (reach * reach), 0.0, 1.0);
         let weight = q * q;
         field += weight;
+        gradient += -4.0 * q * (p - center) / (reach * reach);
+        if (weight > heaviest) {
+            heaviest = weight;
+            anchor = center;
+        }
         let light = halo.lights[u32(blob[5])];
         tint += weight * light.rgb;
         alpha += weight * light.a;
@@ -263,9 +291,17 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     alpha /= max(field, 1e-4);
     // A crisp but antialiased surface, a lighter rim just inside it, and a soft glow outside.
     let edge = max(fwidth(field), 0.02);
-    let body = smoothstep(SURFACE - edge, SURFACE + edge, field);
-    let rim = body * (1.0 - smoothstep(SURFACE, SURFACE + 0.18, field));
+    var body = smoothstep(SURFACE - edge, SURFACE + edge, field);
+    var rim = body * (1.0 - smoothstep(SURFACE, SURFACE + 0.18, field));
     let glow = clamp(field / SURFACE, 0.0, 1.0);
+    var tips = 0.0;
+    if (halo.motion.w > 1.5) {
+        let spikes = rosensweig(p, size, field, gradient, anchor);
+        body = max(body, spikes.x);
+        // A spike is all surface: it takes the rim's sheen, so it reads as the same glossy wax.
+        rim = max(rim, spikes.x);
+        tips = spikes.y;
+    }
     surface = body;
     var color = halo.ground.rgb;
     // Half as opaque as a Halo light's centre (its light's alpha x brightness): the wax is a
@@ -275,5 +311,42 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     color = mix(color, tint, body * opacity);
     // The treble puts a sheen on the wax's rim, as light on a glossy surface.
     let sheen = 0.12 + 0.6 * clamp(halo.voices.y, 0.0, 1.0);
-    return color + tint * rim * sheen * opacity;
+    color += tint * rim * sheen * opacity;
+    return mix(color, ROSEWATER, tips);
+}
+
+// The wax's spikes at `p`, outside the surface: x = how much of the pixel a spike covers, y =
+// the tips' sheen (alpha). `field` and `gradient` are the summed metaball field and its
+// gradient at `p`; `anchor` the centre of the blob that weighs most there.
+fn rosensweig(p: vec2<f32>, size: vec2<f32>, field: f32, gradient: vec2<f32>, anchor: vec2<f32>) -> vec2<f32> {
+    let strength = clamp(halo.voices.z, 0.0, 1.0);
+    let slope = length(gradient);
+    if (strength < 0.001 || slope < 1e-6 || field >= SURFACE) {
+        return vec2<f32>(0.0);
+    }
+    let up = vec2<f32>(0.0, -1.0);
+    // Outward normal, and how far outside the surface this pixel lies along it (first order).
+    let normal = -gradient / slope;
+    let outside = (SURFACE - field) / slope;
+    // The field is vertical: spikes only where the surface faces up.
+    let facing = pow(clamp(dot(normal, up), 0.0, 1.0), SPIKE_FACING);
+    // Stronger on the side the treble is panned to.
+    let side = clamp(p.x / size.x * 2.0 - 1.0, -1.0, 1.0);
+    let local = clamp(strength * (1.0 + SPIKE_STEREO * halo.voices.w * side), 0.0, 1.0);
+    let spacing = SPIKE_SPACING * size.y;
+    // A spike leans up along its normal: trace back along the lean to the column it rises from.
+    let lean = normalize(normal + SPIKE_LEAN * up);
+    let column = p.x - lean.x * outside / max(dot(lean, normal), 0.2);
+    let phase = (column - anchor.x) / spacing;
+    let k = 1.0 + SPIKE_SHARPENING * local;
+    let shape = pow((1.0 + cos(TAU * phase)) * 0.5, k);
+    let peak = SPIKE_HEIGHT * spacing * local * facing;
+    let height = peak * shape;
+    // Antialiased over a pixel; a hair of overlap below the surface hides the seam.
+    let cover = clamp(height - outside + 0.5, 0.0, 1.0) * step(0.5, height);
+    let reach = clamp(outside / max(peak, 1.0), 0.0, 1.0);
+    // The sheen: a band along the spike's outline (both sides of it), stronger toward the tip.
+    let band = 1.0 - smoothstep(0.0, TIP_BAND * size.y, abs(height - outside));
+    let tips = band * (0.10 + 0.75 * pow(reach, 1.5)) * step(0.5, height);
+    return vec2<f32>(cover, tips);
 }
