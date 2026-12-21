@@ -27,6 +27,7 @@ Tyler kept all nine deltas and the hierarchy rule. Each delta is an option, off 
 7. StereoField
 8. ChordColours
 9. MelodyThread (pitch from the mix for now; the isolated vocal later)
+10. (dropped: a new treble expression; four tries, none kept. See "Delta 10, dropped".)
 11. Takens (a StereoField option: the bass's delay embedding while the source is mono)
 
 ---
@@ -191,6 +192,19 @@ The melody's pitch drips off the spectrum line, at the frequency where it was su
 **What it needs:** a pitch for the melody. In the synthetic song it is exact. From a mix it is rough: the prototype's "Your track" uses a harmonic sum over 110–900 Hz. A real build should take the pitch from the isolated vocal (the vocal-isolation work), using YIN or pYIN with an octave check.
 
 **For Claude Code:** a pitch tracker in the DSP, plus a new layer in `src/visuals/spectrum/render.rs` that keeps a 3.4 s ring of points. Option `melody_thread: false` by default.
+
+---
+
+## Delta 10, dropped
+
+A new treble expression, after 0.1's glints and PannedSparks' soft sparks. Four tries on 2026-12-21, each built, captured beside 0.1 and measured (all four cost no measurable frame time); Tyler's verdicts:
+
+1. **Rosensweig spikes on the lava's wax** (a ferrofluid's normal-field instability; Cowley & Rosensweig 1967; Gollwitzer, Rehberg & Richter 2006): fun to look at but tiring to the eyes ("nhìn vui nhưng mệt mắt"). The wax already moves with the bass, so the eye followed two motions on one object.
+2. **A still ferrofluid pool** along the open floor's bottom edge, its spikes rising with sections: it did not blend. Dark ink looked dead next to the lit wax and lights.
+3. **Chladni figures** in the pool's place (sand on a plate's nodal lines, after Alistair Roberts' *Blackbody* catalogue): too abstract to read; it looked like a sigil.
+4. **Lacquer (sơn mài):** the treble setting how glossy the wax is, a highlight from one fixed key light: scraped off like the ferrofluid.
+
+The treble keeps 0.1's glints by default, or PannedSparks' soft sparks. The code lives on the unmerged branch `desk/rosensweig` (each try in its own commit). What the tries taught: a treble expression must not add a second motion to the wax, must be light like the rest of the room, and must read without explanation.
 
 ---
 
