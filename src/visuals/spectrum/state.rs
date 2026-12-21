@@ -730,6 +730,34 @@ impl SpectrumState {
                 && self.thread.is_empty())
     }
 
+    /// The line's band colours: the scope's section edges (250 Hz, 4 kHz) placed on this
+    /// spectrum's own axis (its scale, range and direction), the colours in left-to-right order.
+    fn band_colours(&self) -> Option<render::BandColours> {
+        let (min_f, max_f) = self.effective_range?;
+        let settings = &self.settings;
+        let (low, high) = crate::visuals::oscilloscope::styles::SEGMENT_EDGES;
+        // freq_at is monotonic in x for every scale, so bisect for each edge.
+        let x_of = |hz: f32| {
+            let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+            for _ in 0..32 {
+                let mid = 0.5 * (lo + hi);
+                if settings.frequency_scale.freq_at(min_f, max_f, mid) < hz {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            orient(settings, 0.5 * (lo + hi))
+        };
+        let mut colors = palettes::BAND_COLORS.map(color_to_rgba);
+        let mut edges = [x_of(low), x_of(high)];
+        if settings.reverse_frequency {
+            colors.reverse();
+            edges.reverse();
+        }
+        Some(render::BandColours { edges, colors })
+    }
+
     fn visual_params(&self, bounds: Rectangle, theme: &iced::Theme) -> Option<SpectrumParams> {
         const AUXILIARY_LINE_ALPHA: f32 = 0.32;
         let settings = &self.settings;
@@ -771,6 +799,10 @@ impl SpectrumState {
             plot_fraction: self.plot_fraction,
             afterglow: self.afterglow_shown(),
             sink_fade: self.open_floor,
+            band_colours: (settings.band_colours
+                && settings.display_mode != SpectrumDisplayMode::Bar)
+                .then(|| self.band_colours())
+                .flatten(),
             melody: self.melody.clone(),
         })
     }

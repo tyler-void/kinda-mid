@@ -276,6 +276,8 @@ visual_settings!(SpectrumSettings from SpectrumConfig {
     afterglow: bool = false,
     // MelodyThread: the melody's pitch drips off the line as a thin lavender thread.
     melody_thread: bool = false,
+    // The line in the scope's three band colours: peach under 250 Hz, pink to 4 kHz, mauve above.
+    band_colours: bool = false,
 });
 
 visual_settings!(SpectrogramSettings from SpectrogramConfig {

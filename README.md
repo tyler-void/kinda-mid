@@ -120,6 +120,9 @@ The look in the demo:
 - `melody_thread` (off by default): the melody's pitch drips off the spectrum
   line as a thin lavender thread. The pitch comes from the whole mix, so it is
   rough: it follows whatever harmonic sound leads.
+- `band_colours` (spectrum, off by default): the line in the oscilloscope's
+  segment colours, peach below 250 Hz, pink to 4 kHz, mauve above, so each
+  part sits over its scope segment; line and smooth displays only.
 - `tilt_db`: dB per octave around 1 kHz; 4.5 makes typical music look level.
 - `visuals.width_basis` values are pixel-scale weights, each floored at its
   meter's minimum width: use values like 1150 and 570, not 3 and 1.

@@ -571,6 +571,25 @@ impl Sink {
     }
 }
 
+/// `extend_aa_line_list` with each point's colour from `color`: a segment blends between its
+/// ends' colours. Segments clear at both ends are left out.
+pub fn extend_coloured_line(
+    out: &mut Vec<SdfInstance>,
+    pts: &[(f32, f32)],
+    stroke: f32,
+    clip: ClipTransform,
+    color: impl Fn((f32, f32)) -> [f32; 4],
+) {
+    let width = stroke.max(0.1);
+    for &[p0, p1] in pts.array_windows() {
+        let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+        let (c0, c1) = (color(p0), color(p1));
+        if (dx * dx + dy * dy) >= 1e-8 && (c0[3] > 0.0 || c1[3] > 0.0) {
+            out.push(line_instance(p0, p1, c0, c1, width, clip));
+        }
+    }
+}
+
 /// `extend_aa_line_list` fading out below `sink`'s floor: each end of a segment takes the
 /// weight of its own depth.
 pub fn extend_sunk_line(

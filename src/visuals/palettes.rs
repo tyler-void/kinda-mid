@@ -4,6 +4,16 @@
 use crate::domain::visuals::VisualKind;
 use iced::Color;
 
+/// Bass, mids and treble wherever a visual splits them (the scope's segments, the stereometer's
+/// field, the spectrum's band colours): Catppuccin Mocha peach, pink and mauve
+/// (docs/design/desk-deltas.md, band-bass, band-mid, band-treble). Constants, not theme slots: a
+/// palette's size is fixed by the theme files already written.
+pub const BAND_COLORS: [Color; 3] = [
+    Color::from_rgb8(0xFA, 0xB3, 0x87),
+    Color::from_rgb8(0xF5, 0xC2, 0xE7),
+    Color::from_rgb8(0xCB, 0xA6, 0xF7),
+];
+
 pub const BG_BASE: Color = Color::BLACK;
 
 const HEAT_RAMP: [Color; 5] = [

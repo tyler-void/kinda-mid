@@ -117,6 +117,8 @@ The scope runs the full width and splits into bass, mids and treble **side by si
 
 **Keep, from 0.1:** the kick still lands as big slow waves (now in the bass part), the clap still bursts (in the mids part), and the hats shimmer on the right.
 
+**The spectrum line can match (added 2026-12-21, at the owner's suggestion):** an off-by-default spectrum option, `band_colours`, colours the line in the same three sections: `band-bass` peach below 250 Hz, `band-mid` pink to 4 kHz, `band-treble` mauve above, with a 14 px (of 1440) blend each side of an edge. The edges are placed on the spectrum's own axis (its scale, range and direction), so they sit over the scope's segments when the spectrum spans 20 Hz–20 kHz on its log axis, as the scope assumes. Only the line changes: its fill, keyline and afterglow keep their colours.
+
 **For Claude Code:** `src/visuals/oscilloscope/bands.rs` already splits the bands (the off-by-default 3-band mode). Change its drawing from stacked lanes to segments along x in `render.rs`. Option `band_layout: "segments"`.
 
 ---

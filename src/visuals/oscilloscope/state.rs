@@ -384,26 +384,11 @@ const CALM_BODY_FILL: f32 = 0.13;
 /// side, each under its own frequencies (the spectrum's log axis, 20 Hz-20 kHz: 250 Hz at
 /// 36.6%, 4 kHz at 76.7%), in Catppuccin Mocha peach, pink and mauve, each tapering to the
 /// baseline over 7% at its ends so the three join as one line, filled at 13%.
-const SEGMENT_COLORS: [[f32; 4]; 3] = [
-    [
-        0xFA as f32 / 255.0,
-        0xB3 as f32 / 255.0,
-        0x87 as f32 / 255.0,
-        0.92,
-    ],
-    [
-        0xF5 as f32 / 255.0,
-        0xC2 as f32 / 255.0,
-        0xE7 as f32 / 255.0,
-        0.95,
-    ],
-    [
-        0xCB as f32 / 255.0,
-        0xA6 as f32 / 255.0,
-        0xF7 as f32 / 255.0,
-        0.92,
-    ],
-];
+const SEGMENT_ALPHAS: [f32; 3] = [0.92, 0.95, 0.92];
+
+fn segment_color(band: usize) -> [f32; 4] {
+    color_to_rgba(palettes::BAND_COLORS[band].scale_alpha(SEGMENT_ALPHAS[band]))
+}
 const SEGMENT_TAPER: f32 = 0.07;
 const SEGMENT_FILL: f32 = 0.13;
 
@@ -433,7 +418,7 @@ fn segment_traces(frame: &SegmentsFrame) -> Vec<Trace> {
                 fill: SEGMENT_FILL,
                 span: [edges[band], edges[band + 1]],
                 fade: Some(0.0),
-                ..Trace::classic(samples, SEGMENT_COLORS[band], TraceKind::Wave)
+                ..Trace::classic(samples, segment_color(band), TraceKind::Wave)
             }
         })
         .collect()

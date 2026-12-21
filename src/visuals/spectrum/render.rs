@@ -16,8 +16,8 @@ pub(in crate::visuals) const KEYLINE_WIDTH: f32 = 5.0;
 use crate::visuals::render::common::{
     ClipTransform, GeometryFingerprint, GeometryScratch, QuarterTurn, RadialDotTemplate,
     SdfInstance, SdfPipeline, Sink, baseline_segment_instance, decimate_line, extend_aa_line_list,
-    extend_keyline_sunk, extend_sunk_line, gradient_quad_instance, keyline_color, line_instance,
-    line_point_budget, pack_f32_pair, quad_instance, turn_instances,
+    extend_coloured_line, extend_keyline_sunk, extend_sunk_line, gradient_quad_instance,
+    keyline_color, line_instance, line_point_budget, pack_f32_pair, quad_instance, turn_instances,
 };
 
 pub(super) const RAMP_SIZE: usize = DEFAULT_POSITIONS.len();
@@ -76,8 +76,35 @@ pub struct SpectrumParams {
     // The open floor: the line fades out within SINK_DEPTH below the plot's floor, where the
     // scope's lane is, instead of sinking through it as 0.1's stacked layout lets it.
     pub sink_fade: bool,
+    // The main line in the scope's band colours, when that option is on.
+    pub band_colours: Option<BandColours>,
     // MelodyThread, when it is on.
     pub melody: Option<MelodyParams>,
+}
+
+/// The main line coloured by band, as the scope's segments are: `colors` left to right, joined
+/// at `edges` (normalized x across the plot, ascending).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BandColours {
+    pub edges: [f32; 2],
+    pub colors: [[f32; 4]; 3],
+}
+
+/// Half the width (px of a 1440-px-tall window) over which one band colour turns into the next.
+const BAND_BLEND: f32 = 14.0;
+
+impl BandColours {
+    /// The colour at normalized `x`, its alpha `alpha`: each edge a short smooth blend over
+    /// `blend` (normalized) either side.
+    fn at(&self, x: f32, blend: f32, alpha: f32) -> [f32; 4] {
+        let step = |edge: f32| {
+            let t = ((x - edge) / blend.max(1e-6) * 0.5 + 0.5).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let [a, b, c] = self.colors;
+        let color = lerp_rgba(lerp_rgba(a, b, step(self.edges[0])), c, step(self.edges[1]));
+        [color[0], color[1], color[2], alpha]
+    }
 }
 
 /// One point the melody left on the spectrum line.
@@ -294,8 +321,18 @@ impl SpectrumParams {
                 sink,
             );
         }
-        match sink {
-            Some(sink) => {
+        match (self.band_colours, sink) {
+            (Some(bands), sink) => {
+                let blend = BAND_BLEND * self.reference_scale() / bounds.width.max(1.0);
+                let alpha = self.line_color[3];
+                let color = |p: (f32, f32)| {
+                    let x = (p.0 - bounds.x) / bounds.width.max(1.0);
+                    let color = bands.at(x, blend, alpha);
+                    sink.map_or(color, |sink| rgba_scale_alpha(color, sink.weight(p.1)))
+                };
+                extend_coloured_line(vertices, points, self.line_width, clip, color);
+            }
+            (None, Some(sink)) => {
                 extend_sunk_line(
                     vertices,
                     points,
@@ -305,7 +342,9 @@ impl SpectrumParams {
                     sink,
                 );
             }
-            None => extend_aa_line_list(vertices, points, self.line_width, self.line_color, clip),
+            (None, None) => {
+                extend_aa_line_list(vertices, points, self.line_width, self.line_color, clip);
+            }
         }
         if let Some((at, loudness)) = self.melody.as_ref().and_then(|melody| melody.bead) {
             let scale = self.reference_scale();
@@ -680,6 +719,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn band_colours_hold_each_band_and_blend_only_at_the_edges() {
+        let [peach, pink, mauve] = [
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+        ];
+        let bands = BandColours {
+            edges: [0.366, 0.767],
+            colors: [peach, pink, mauve],
+        };
+        let at = |x| bands.at(x, 0.01, 0.9);
+        assert_eq!(at(0.0), [1.0, 0.0, 0.0, 0.9]);
+        assert_eq!(at(0.355), [1.0, 0.0, 0.0, 0.9]);
+        assert_eq!(at(0.5), [0.0, 1.0, 0.0, 0.9]);
+        assert_eq!(at(1.0), [0.0, 0.0, 1.0, 0.9]);
+        // Halfway at an edge, and the alpha is always the line's.
+        let edge = at(0.366);
+        assert!(
+            (edge[0] - 0.5).abs() < 1e-5 && (edge[1] - 0.5).abs() < 1e-5,
+            "{edge:?}"
+        );
+        assert_eq!(edge[3], 0.9);
+    }
+
+    #[test]
     fn range_max_handles_interpolation_and_duplicate_positions() {
         let points = [[0.0, 0.1], [0.25, 0.8], [0.25, 0.4], [0.6, 0.3], [1.0, 0.9]];
 
@@ -815,6 +879,7 @@ mod tests {
             keyline: None,
             afterglow: false,
             sink_fade: false,
+            band_colours: None,
             melody: Some(MelodyParams {
                 points: Arc::new(points),
                 bead: None,

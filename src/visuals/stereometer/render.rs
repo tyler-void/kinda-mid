@@ -47,11 +47,7 @@ const CORR_EDGE: f32 = 6.0;
 // StereoField (docs/design/desk-deltas.md). The bands' dots: Catppuccin Mocha peach, pink and
 // mauve (band-bass, band-mid, band-treble), bass to treble, at 55%. The theme's band slots stay
 // 0.1's: a palette's size is fixed by the theme files already written.
-const FIELD_BAND_COLORS: [Color; BAND_COUNT] = [
-    Color::from_rgb8(0xFA, 0xB3, 0x87),
-    Color::from_rgb8(0xF5, 0xC2, 0xE7),
-    Color::from_rgb8(0xCB, 0xA6, 0xF7),
-];
+const FIELD_BAND_COLORS: [Color; BAND_COUNT] = crate::visuals::palettes::BAND_COLORS;
 const FIELD_BAND_ALPHA: f32 = 0.55;
 // The rim's stroke (px) and alpha: base + per unit of loudness.
 // The rim reads as texture behind the scope (docs/design/desk-deltas.md's hierarchy): at most
