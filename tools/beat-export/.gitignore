@@ -7,3 +7,4 @@ songs/
 results/
 __pycache__/
 .venv-gpu/
+.venv-webgpu/

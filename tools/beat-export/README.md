@@ -21,7 +21,14 @@ uv run python shorter.py SONG SONG SONG    # 256/320/384-frame windows vs 512
 uv run python lzbeats.py SONG SONG SONG    # Live Zero's picks, saved to results/ (gitignored)
 uv run python sustained.py SONG            # hop 8 on 4 threads, paced in real time for 5 minutes
 python gpu_bench.py                        # in an env with onnxruntime-gpu[cuda,cudnn]: the CUDA EP
+uv run python stage_a_prep.py SONG SONG SONG  # Stage A: the excerpts' log-mel, for an env without torch
+./stage_a_run.sh                           # Stage A: every device and window (.venv-webgpu, .venv-gpu)
+uv run python stage_a_compare.py           # Stage A: each EP's logits and picks against the CPU EP's
 ```
+
+`.venv-webgpu` is a plain venv with `onnxruntime onnxruntime-ep-webgpu numpy` (1.32.0 and 0.6.0
+here). `stage_a_bench.py` names the two GPUs by PCI address (`0000:01:00.0` the RTX 3060,
+`0000:00:02.0` the UHD), which are this laptop's.
 
 `checkpoint sha256: f95ddc8ce271dee67b1e14a883326017dbee95ef270ffb944a2af02733ab2ccd`. Songs for
 parity and song changes are local and never committed.
@@ -155,6 +162,52 @@ tempo there), downbeats F 0.18 / 0.07 / 0.46. Without annotations this says they
 **Sustained hop 8** (`sustained.py`, 4 threads, one 512-frame pass every 160 ms for 5 minutes): 3.80
 cores = 23.7% of 16 threads (machine 34.4% busy in all); pass median 128 ms, p95 154, max 442; no
 thermal drift (first minute 127.8, last 127.4); 127 of 1875 passes (6.8%) missed their slot.
+
+## Stage A (2026-12-21): how the app runs the model
+
+Which execution provider (EP) kinda-mid should run Live Zero on. ONNX Runtime 1.32.0; WebGPU is
+Microsoft's plugin EP (`onnxruntime-ep-webgpu` 0.6.0, Vulkan). Each GPU run saw only its own Vulkan
+driver (`VK_DRIVER_FILES`), so the device named is the one that worked. Accuracy: the three
+30 s excerpts above, one frame per pass, against the CPU EP's logits and Live Zero's picks
+(+-70 ms). Paced runs 60 s each; process CPU as a share of 16 threads.
+
+| device, EP | window | back to back, median / p90 | paced hop 4 (80 ms): CPU, late | paced hop 8 (160 ms): CPU, late | max abs logit diff vs CPU | beats / downbeats F |
+|---|---|---|---|---|---|---|
+| RTX 3060, WebGPU | 256 | 10.9 / 12.6 ms | 1.5%, 0 of 750 | 0.7%, 0 of 375 | 5.9e-5 | 1.0 / 1.0 |
+| | 384 | 17.6 / 18.5 | 1.4%, 0 | 0.8%, 0 | 1.6e-5 | 1.0 / 1.0 |
+| | 512 | 16.3 / 18.7 | 1.3%, 0 | 0.9%, 0 (p90 52, max 123 ms) | 2.1e-5 | 1.0 / 1.0 |
+| UHD iGPU, WebGPU | 256 | 68.4 / 82.7 | 1.2%, all 699 late | 0.6%, 1 of 375 (median 88 ms) | 6.0e-5 | 1.0 / 1.0 |
+| | 384 | 127.8 / 207.0 | 0.6%, all late | 0.6%, 26 of 375 | 2.1e-5 | 1.0 / 1.0 |
+| | 512 | 456.2 / 576.2 | all late | all late | not run (cannot run live) | |
+| RTX 3060, CUDA | 256 | 7.0 / 8.7 | 0.7%, 0 | 0.4%, 0 | 0.013 | 1.0 / 1.0 |
+| | 384 | 7.4 / 7.5 | 0.9%, 0 | 0.5%, 0 | 0.017 | 1.0 / 1.0 |
+| | 512 | 10.5 / 12.3 | 1.1%, 0 | 0.5%, 0 | 0.014 | 1.0 / 1.0 |
+| CPU, 4 threads | 256, 5 min at hop 8 | 46.5 / 55.9 | | 14.1% (2.25 cores), 5 of 1875 late; median 43.4 -> 46.2 ms over the 5 min | reference | reference |
+
+- Every GPU path picks exactly the CPU EP's beats and downbeats. CUDA's logits drift ~1000x more
+  than WebGPU's (perhaps TF32 on Ampere; not checked), without moving a pick.
+- The iGPU runs live only at 256 frames, hop 8.
+- **Picking a device does not pick the GPU** in plugin 0.6.0: with both Vulkan drivers visible, a
+  session made for the UHD's `OrtEpDevice` ran on the 3060 (~90% utilisation) and held
+  `/dev/nvidia*` open. Only `VK_DRIVER_FILES` (the Intel ICD alone) keeps the process off the 3060,
+  so it could sleep (on battery: TLP sets runtime PM `auto` only there). Unexplained: the 3060 ran
+  ~30% faster entered through the UHD's device entry (12.4 vs 17.9 ms at 384).
+
+**Packaging** (read from ort's source at v2.0.0-rc.15):
+- ort's `download-binaries` table has ONNX Runtime **1.31.0** with WebGPU for
+  `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` (pyke's builds; no build of our own).
+  Cargo feature `webgpu`, `ort::ep::WebGPU`: device id, Dawn backend (Vulkan / D3D12), layout,
+  graph capture, buffer cache modes, validation; **no adapter choice**. Its docs call the EP
+  "experimental" and say it needs helper dylibs beside the binary (which ones: not checked).
+- ort can also load a plugin EP at runtime: `Environment::register_ep_library(name, path)`, then
+  `with_devices`. That is the path measured above; pyke's 1.31 build was not.
+- Arch ships `onnxruntime-cpu` / `-cuda` / `-rocm` 1.32.0, no WebGPU build: the package would carry
+  pyke's build in kinda-mid's own library directory (rpath), or depend on `onnxruntime-cpu` and
+  carry the plugin. Windows: `onnxruntime.dll` from pyke's WebGPU build and its helper DLLs beside
+  the exe, WebGPU on D3D12.
+
+**Chosen (2026-12-21):** WebGPU through ort's `webgpu` feature (pyke's 1.31 build), a 256-frame
+window, hop 8 by default; CUDA not now; the CPU an opt-in fallback only.
 
 ## The fixture (`fixture/`, committed)
 
