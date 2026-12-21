@@ -59,11 +59,11 @@ pub enum Arrangement {
 
 /// The open floor, in px of a 1440-px-tall window (each a share of the height): the spectrum's
 /// floor at 56% (0.1 stacked: 60%); the stereometer a half-disc of radius 330 (a band that tall,
-/// at the bottom), so its dome tops out at 1110; the scope's lane 680-1100, ending just above
-/// the dome so a full swing never reaches it, its baseline at 890 (62%), under the spectrum's
-/// floor.
+/// at the bottom), so its dome tops out at 1110; the scope's lane 770-1190, its baseline at 980
+/// (68%): a loud swing (about half scale) ends just above the dome, only a near-full one dips
+/// into it. (680-1100, clear of the dome at full scale, left a band of empty space under it.)
 const OPEN_SHARE: u16 = 56;
-const OPEN_SCOPE_LANE: [u16; 2] = [680, 1100];
+const OPEN_SCOPE_LANE: [u16; 2] = [770, 1190];
 const OPEN_STEREO_RADIUS: u16 = 330;
 const OPEN_REFERENCE_HEIGHT: u16 = 1440;
 
