@@ -502,6 +502,9 @@ mod tests {
         assert_ne!(color, color_to_rgba(state.palette[slot::GUIDE]));
 
         let click = |state: &mut LoudnessState, position| {
+            // iced counts two clicks as one double click only if the second is strictly later;
+            // back to back they can share a timestamp where Instant ticks coarsely (Windows).
+            std::thread::sleep(std::time::Duration::from_millis(2));
             let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
             state.update(&press, mouse::Cursor::Available(position), bounds)
         };
