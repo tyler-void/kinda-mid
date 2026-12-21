@@ -27,6 +27,7 @@ Tyler kept all nine deltas and the hierarchy rule. Each delta is an option, off 
 7. StereoField
 8. ChordColours
 9. MelodyThread (pitch from the mix for now; the isolated vocal later)
+11. Takens (a StereoField option: the bass's delay embedding while the source is mono)
 
 ---
 
@@ -191,3 +192,25 @@ The melody's pitch drips off the spectrum line, at the frequency where it was su
 
 **For Claude Code:** a pitch tracker in the DSP, plus a new layer in `src/visuals/spectrum/render.rs` that keeps a 3.4 s ring of points. Option `melody_thread: false` by default.
 
+---
+
+## Takens
+
+On a mono source, StereoField's bass opens from a line into the shape of its own waveform.
+
+**The problem:** on a mono source (L = R) every StereoField point sits on the mid axis, so the dome is one vertical line. Correct, but flat.
+
+**The idea:** a single signal can stand in for a second dimension through its own past. Packard, Crutchfield, Farmer and Shaw drew the geometry of a system from one measured series by plotting it against its delayed copy, and Takens proved that such a delay embedding recovers the system's shape.
+
+**Sources:**
+- Packard, N. H., Crutchfield, J. P., Farmer, J. D., and Shaw, R. S. (1980), "Geometry from a Time Series", *Physical Review Letters* 45(9), 712.
+- Takens, F. (1981), "Detecting strange attractors in turbulence", in *Dynamical Systems and Turbulence, Warwick 1980*, Lecture Notes in Mathematics 898, Springer, 366–381.
+
+**The delta** (option `takens`: off by default, "1 ms" or "2.5 ms"; with StereoField on):
+- **While the whole source is mono,** the bass band is fed to the goniometer as (m(t), m(t − τ)) instead of (L, R), m being the band's mid signal. τ = 0 reproduces 0.1 exactly. A pure tone at f draws an ellipse with width / height = tan(π f τ): a circle at τ = 1/(4f).
+- **Mid and treble stay on the axis,** as in 0.1: opened, they become a dot cloud that reads as noise on video.
+- **Mono is the whole mix, not each band:** side power below −50 dB re mid for 2 s to enter, above −40 dB to leave, then a 1 s crossfade. Mono bass inside a stereo mix stays a line: that is a real reading. Digital silence holds the state.
+- **What stays real:** the rim's colour and width and the correlation keep using the real L/R, so the rim stays ink and never turns red because of the embedding. While mono, the faint L and R labels fade out with it: on that axis they mean nothing.
+- **τ for Tyler to pick:** 1 ms makes every bass shape taller than wide (tan(π 100 Hz × 1 ms) = 0.32); 2.5 ms gives rounder arches (a circle at 100 Hz), but about 200 Hz draws a flat line that can read as anti-phase: there the delay is half a period, so the pair is (m, −m), exactly what out-of-phase L and R draw.
+
+**For Claude Code:** `src/visuals/stereometer/processor.rs` (the mono gate on the full mix, the bass's delay line, the embedding crossfaded into the bass band's points only), `state.rs` (the labels' fade), the stereometer's `takens` setting and its panel pick.

@@ -131,6 +131,21 @@ pub mod options {
     // The oscilloscope's style (docs/design/desk-deltas.md): 0.1's classic trace, the calm
     // body line over a flashing ghost (CalmScope), or the bands side by side (BandScope).
     crate::macros::choice_enum!(#[derive(Default)] pub enum ScopeStyle { #[default] Classic => "Classic", Calm => "Calm", Segments => "Segments" });
+
+    // Takens (docs/design/desk-deltas.md, delta 11): while the whole source is mono, StereoField
+    // draws the bass as (m(t), m(t - tau)) instead of (L, R). Off is 0.1.
+    crate::macros::choice_enum!(#[derive(Default)] pub enum Takens { #[default] Off => "Off", Short => "1 ms", Long => "2.5 ms" });
+
+    impl Takens {
+        /// The embedding's delay (s); 0 when off.
+        pub fn tau(self) -> f32 {
+            match self {
+                Self::Off => 0.0,
+                Self::Short => 0.001,
+                Self::Long => 0.0025,
+            }
+        }
+    }
     crate::macros::choice_enum!(#[derive(Default)] pub enum BandLayout {
         #[default] Stacked => "Stacked lanes",
         Overlaid => "Overlaid",

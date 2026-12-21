@@ -29,6 +29,19 @@ const FIELD_LOUDNESS_FALL_S: f32 = 0.3;
 // Below this remembered RMS (-80 dBFS) the window is silence, not a quiet passage.
 const FIELD_SILENCE_RMS: f32 = 1.0e-4;
 
+// Takens (docs/design/desk-deltas.md, delta 11). On a mono source every StereoField point sits
+// on the mid axis: correct, but one vertical line. While the whole mix is mono, the bass band is
+// drawn as the delay embedding (m(t), m(t - tau)) of its own mid signal instead of (L, R): a
+// tone at f draws an ellipse of width/height tan(pi f tau), a circle at tau = 1/(4f). The mix
+// counts as mono once its side power stays below TAKENS_ENTER_DB re its mid for
+// TAKENS_ENTER_S, and stops as soon as it rises above TAKENS_LEAVE_DB; between, the embedding
+// crossfades in over TAKENS_FADE_S. Only the drawn bass points change: the correlation, the
+// rim and the other bands keep the real L/R.
+const TAKENS_ENTER_DB: f32 = -50.0;
+const TAKENS_LEAVE_DB: f32 = -40.0;
+const TAKENS_ENTER_S: f32 = 2.0;
+const TAKENS_FADE_S: f32 = 1.0;
+
 crate::macros::default_struct! {
     #[derive(Debug, Clone, Copy)]
     pub struct StereometerConfig {
@@ -40,6 +53,8 @@ crate::macros::default_struct! {
         // StereoField: bands split at `FIELD_SPLITS_HZ`, every sample of the window and its
         // trail, each band scaled against its own last ~8 s, and the window's loudness.
         pub field: bool = false,
+        // Takens: the bass's delay embedding while the mix is mono (s); 0 is 0.1.
+        pub takens_tau: f32 = 0.0,
     }
 }
 
@@ -72,6 +87,59 @@ pub struct FieldFrame {
     pub trail: usize,
     // The window's RMS against its own last ~8 s, eased (rise 30 ms, fall 300 ms), 0..=1.
     pub loudness: f32,
+    // Takens: how far the bass is drawn as its delay embedding (0 the real L/R, 1 embedded).
+    pub mono: f32,
+}
+
+// Takens: whether the whole mix is mono, with hysteresis, and how far the embedding has faded in.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct MonoGate {
+    mono: bool,
+    below_s: f32,
+    blend: f32,
+}
+
+impl MonoGate {
+    // One block of `dt` s whose full mix had `mid` and `side` power.
+    fn update(&mut self, mid: f64, side: f64, dt: f32) {
+        // Digital silence says nothing about stereo: hold.
+        if mid > 1.0e-12 {
+            let side_db = (10.0 * (side.max(1.0e-30) / mid).log10()) as f32;
+            if self.mono {
+                self.mono = side_db <= TAKENS_LEAVE_DB;
+                self.below_s = 0.0;
+            } else if side_db < TAKENS_ENTER_DB {
+                self.below_s += dt;
+                self.mono = self.below_s >= TAKENS_ENTER_S;
+            } else {
+                self.below_s = 0.0;
+            }
+        }
+        let step = dt / TAKENS_FADE_S;
+        let target = if self.mono { 1.0 } else { 0.0 };
+        self.blend += (target - self.blend).clamp(-step, step);
+    }
+}
+
+// Takens: the bass mid signal's recent past, for m(t - tau).
+#[derive(Debug, Clone, Default)]
+struct TakensDelay {
+    past: VecDeque<f32>,
+}
+
+impl TakensDelay {
+    // Pushes `m` and returns m(t - delay) (0 until the line has filled).
+    fn step(&mut self, m: f32, delay: usize) -> f32 {
+        self.past.push_back(m);
+        while self.past.len() > delay + 1 {
+            self.past.pop_front();
+        }
+        if self.past.len() == delay + 1 {
+            self.past[0]
+        } else {
+            0.0
+        }
+    }
 }
 
 // One step of a one-pole envelope from `current` toward `target`, `dt` s later: rising with
@@ -138,6 +206,8 @@ pub struct StereometerProcessor {
     correlators: [Correlator; BAND_COUNT + 1],
     silent_frames: usize,
     field: FieldLevels,
+    mono: MonoGate,
+    takens: TakensDelay,
 }
 
 fn band_splitter(config: &StereometerConfig) -> BandSplitter {
@@ -156,6 +226,8 @@ impl StereometerProcessor {
             correlators: Default::default(),
             silent_frames: 0,
             field: FieldLevels::default(),
+            mono: MonoGate::default(),
+            takens: TakensDelay::default(),
             config,
         }
     }
@@ -166,6 +238,8 @@ impl StereometerProcessor {
         self.correlators = Default::default();
         self.silent_frames = 0;
         self.field = FieldLevels::default();
+        self.mono = MonoGate::default();
+        self.takens = TakensDelay::default();
     }
 
     // Each band's window and trail, every sample, scaled against the band's own last ~8 s;
@@ -220,6 +294,7 @@ impl StereometerProcessor {
             window: frames,
             trail,
             loudness: levels.loudness,
+            mono: self.mono.blend,
         };
         (points, frame)
     }
@@ -235,7 +310,15 @@ impl StereometerProcessor {
         // A zero window would pin correlation to +/-1.
         let window = self.config.correlation_window.get().max(frame);
         let alpha = f64::from(smoothing_weight(frame, window));
+        // Takens: the bass's delay and how far it is embedded, for this block.
+        let takens = field && mode == Bands::Points && self.config.takens_tau > 0.0;
+        let delay = (self.config.takens_tau * sample_rate.hz()).round() as usize;
+        let blend = if takens { self.mono.blend } else { 0.0 };
+        let (mut mid_power, mut side_power) = (0.0_f64, 0.0_f64);
         for [left, right] in block.stereo_frames() {
+            let (mid, side) = (f64::from(left + right) * 0.5, f64::from(left - right) * 0.5);
+            mid_power += mid * mid;
+            side_power += side * side;
             self.histories[FULL_BAND].push_back((left, right));
             self.correlators[FULL_BAND].update(left, right, alpha);
             self.silent_frames = if [left, right] == [0.0; 2] {
@@ -246,13 +329,23 @@ impl StereometerProcessor {
 
             if mode.analyzed() {
                 let bands = self.band_splitter.process([left, right]);
-                for ((correlator, history), [left, right]) in self.correlators[1..]
+                for (band, ((correlator, history), [left, right])) in self.correlators[1..]
                     .iter_mut()
                     .zip(&mut self.histories[1..])
                     .zip(bands)
+                    .enumerate()
                 {
                     correlator.update(left, right, alpha);
                     if mode == Bands::Points {
+                        // Takens: the bass drawn as (m(t), m(t - tau)), faded in while mono;
+                        // the correlator above keeps the real pair.
+                        let (left, right) = if takens && band == 0 {
+                            let m = (left + right) * 0.5;
+                            let past = self.takens.step(m, delay);
+                            (lerp(left, m, blend), lerp(right, past, blend))
+                        } else {
+                            (left, right)
+                        };
                         history.push_back((left * band_gain, right * band_gain));
                     }
                 }
@@ -262,6 +355,11 @@ impl StereometerProcessor {
             .iter_mut()
             .for_each(Correlator::flush_denormals);
         self.band_splitter.flush_denormals();
+        if takens {
+            self.mono.update(mid_power, side_power, block.duration());
+        } else {
+            self.mono = MonoGate::default();
+        }
         // A window of only digital silence holds no signal: its correlation is undefined.
         let silent = self.silent_frames as f32 >= window * sample_rate.hz();
 
@@ -344,6 +442,124 @@ impl Configurable for StereometerProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Takens: a processor with StereoField and the given delay, fed `seconds` of a stereo signal
+    // `at(t) -> (left, right)` at 48 kHz in 1024-frame blocks; each snapshot's field frame and
+    // bass points.
+    fn takens_run(
+        tau: f32,
+        seconds: f32,
+        at: impl Fn(f32) -> (f32, f32),
+    ) -> Vec<(FieldFrame, Points)> {
+        let rate = SampleRate::must(48_000);
+        let mut processor = StereometerProcessor::new(StereometerConfig {
+            sample_rate: rate,
+            bands: Bands::Points,
+            field: true,
+            takens_tau: tau,
+            ..Default::default()
+        });
+        let block = 1024;
+        let mut out = Vec::new();
+        let mut n = 0usize;
+        while (n as f32) < seconds * 48_000.0 {
+            let samples: Vec<f32> = (n..n + block)
+                .flat_map(|i| {
+                    let (left, right) = at(i as f32 / 48_000.0);
+                    [left, right]
+                })
+                .collect();
+            n += block;
+            if let Some(snapshot) =
+                processor.process_block(&AudioBlock::fallback(&samples, 2, rate))
+            {
+                out.push((snapshot.field.unwrap(), Arc::clone(&snapshot.points[1])));
+            }
+        }
+        out
+    }
+
+    fn tone(f: f32) -> impl Fn(f32) -> (f32, f32) {
+        move |t| {
+            let v = 0.5 * (std::f32::consts::TAU * f * t).sin();
+            (v, v)
+        }
+    }
+
+    #[test]
+    fn takens_at_tau_zero_is_0_1() {
+        // A delay that rounds to no samples is the embedding at tau = 0: (m, m), which on a mono
+        // source is exactly 0.1's (L, R).
+        let off = takens_run(0.0, 4.0, tone(100.0));
+        let zero = takens_run(1.0e-7, 4.0, tone(100.0));
+        assert!(zero.last().unwrap().0.mono > 0.99, "it entered");
+        assert_eq!(off.len(), zero.len());
+        for ((_, a), (_, b)) in off.iter().zip(&zero) {
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn takens_draws_a_100_hz_tone_as_a_circle_at_2_5_ms() {
+        // tan(pi f tau) = tan(pi / 4) = 1: as wide (side) as tall (mid), before any projection.
+        let run = takens_run(0.0025, 4.0, tone(100.0));
+        let (frame, points) = run.last().unwrap();
+        assert!(frame.mono > 0.99, "{}", frame.mono);
+        let window = &points[points.len() - frame.window..];
+        let rms = |f: &dyn Fn(f32, f32) -> f32| {
+            (window.iter().map(|&(l, r)| f(l, r).powi(2)).sum::<f32>() / window.len() as f32).sqrt()
+        };
+        let side = rms(&|l, r| l - r);
+        let mid = rms(&|l, r| l + r);
+        assert!((side / mid - 1.0).abs() < 0.05, "side/mid {}", side / mid);
+        // And at 1 ms, taller than wide: tan(pi 100 0.001) = 0.32.
+        let run = takens_run(0.001, 4.0, tone(100.0));
+        let (frame, points) = run.last().unwrap();
+        let window = &points[points.len() - frame.window..];
+        let ratio = (window.iter().map(|&(l, r)| (l - r).powi(2)).sum::<f32>()
+            / window.iter().map(|&(l, r)| (l + r).powi(2)).sum::<f32>())
+        .sqrt();
+        assert!((ratio - 0.325).abs() < 0.03, "{ratio}");
+    }
+
+    #[test]
+    fn takens_never_enters_on_stereo() {
+        // Two tones a third of a turn apart: side about 5 dB under mid, far from mono.
+        let stereo = |t: f32| {
+            let w = std::f32::consts::TAU * 100.0 * t;
+            (0.5 * w.sin(), 0.5 * (w + 1.0).sin())
+        };
+        assert!(
+            takens_run(0.0025, 6.0, stereo)
+                .iter()
+                .all(|(frame, _)| frame.mono == 0.0)
+        );
+    }
+
+    #[test]
+    fn takens_does_not_flap_on_a_stereo_track_with_a_mono_intro() {
+        // 3 s of mono, then stereo whose side wavers around -35 dB (above the -40 dB exit but
+        // below a fresh entry's -50 dB): it enters once, leaves once, and stays out.
+        let track = |t: f32| {
+            let v = 0.5 * (std::f32::consts::TAU * 80.0 * t).sin();
+            if t < 3.0 {
+                (v, v)
+            } else {
+                let side = 0.5
+                    * 0.018
+                    * (1.0 + 0.5 * (t * 3.0).sin())
+                    * (std::f32::consts::TAU * 3_000.0 * t).sin();
+                (v + side, v - side)
+            }
+        };
+        let states: Vec<bool> = takens_run(0.0025, 12.0, track)
+            .iter()
+            .map(|(frame, _)| frame.mono > 0.5)
+            .collect();
+        let flips = states.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert_eq!(flips, 2, "entered and left once each");
+        assert!(!states.last().unwrap());
+    }
 
     const RATE: SampleRate = SampleRate::must(4);
 

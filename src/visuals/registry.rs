@@ -175,6 +175,7 @@ visuals! {
         config(cfg) {
             cfg.bands = set.bands();
             cfg.field = set.field;
+            cfg.takens_tau = if set.field { set.takens.tau() } else { 0.0 };
         };
         apply(p, s, set);
 
