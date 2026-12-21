@@ -30,10 +30,10 @@ const SMOOTH_SUBDIVISIONS: usize = 6;
 
 // MelodyThread (docs/design/desk-deltas.md). Lengths are in the 1720x1440 reference window's
 // pixels, scaled by the spectrum's bounds height (in the stacked layout it spans the window).
-const REFERENCE_HEIGHT: f32 = 1440.0;
+pub(super) const REFERENCE_HEIGHT: f32 = 1440.0;
 /// On the open floor, how far below the plot's floor (px of a 1440-px-tall window) the line has
 /// faded out: the floor is at 806, the scope's loud swings reach up to about 875.
-const SINK_DEPTH: f32 = 40.0;
+pub(super) const SINK_DEPTH: f32 = 40.0;
 // `contour-lavender`, already the voice's colour in 0.1 (the backdrop's lips).
 const THREAD_COLOR: Color = Color::from_rgb8(180, 190, 254);
 const THREAD_ALPHA: f32 = 0.85;
@@ -326,11 +326,9 @@ impl SpectrumParams {
                 let blend = BAND_BLEND * self.reference_scale() / bounds.width.max(1.0);
                 let alpha = self.line_color[3];
                 let color = |p: (f32, f32)| {
-                    let x = (p.0 - bounds.x) / bounds.width.max(1.0);
-                    let color = bands.at(x, blend, alpha);
-                    sink.map_or(color, |sink| rgba_scale_alpha(color, sink.weight(p.1)))
+                    bands.at((p.0 - bounds.x) / bounds.width.max(1.0), blend, alpha)
                 };
-                extend_coloured_line(vertices, points, self.line_width, clip, color);
+                extend_coloured_line(vertices, points, self.line_width, clip, sink, color);
             }
             (None, Some(sink)) => {
                 extend_sunk_line(

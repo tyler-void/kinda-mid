@@ -572,26 +572,75 @@ impl Sink {
 }
 
 /// `extend_aa_line_list` with each point's colour from `color`: a segment blends between its
-/// ends' colours. Segments clear at both ends are left out.
+/// ends' colours. With a `sink`, it also fades out below the sink's floor: each segment is cut
+/// where it reaches the fade's full depth and split inside the fade (`sunk_pieces`), each
+/// piece's ends weighted by their own depth. Pieces clear at both ends are left out.
 pub fn extend_coloured_line(
     out: &mut Vec<SdfInstance>,
     pts: &[(f32, f32)],
     stroke: f32,
     clip: ClipTransform,
+    sink: Option<Sink>,
     color: impl Fn((f32, f32)) -> [f32; 4],
 ) {
     let width = stroke.max(0.1);
-    for &[p0, p1] in pts.array_windows() {
+    let weighted = |p: (f32, f32)| {
+        let c = color(p);
+        sink.map_or(c, |sink| {
+            crate::util::color::rgba_scale_alpha(c, sink.weight(p.1))
+        })
+    };
+    let mut piece = |p0: (f32, f32), p1: (f32, f32)| {
         let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
-        let (c0, c1) = (color(p0), color(p1));
+        let (c0, c1) = (weighted(p0), weighted(p1));
         if (dx * dx + dy * dy) >= 1e-8 && (c0[3] > 0.0 || c1[3] > 0.0) {
             out.push(line_instance(p0, p1, c0, c1, width, clip));
+        }
+    };
+    for &[p0, p1] in pts.array_windows() {
+        match sink {
+            Some(sink) => sunk_pieces(p0, p1, sink, &mut piece),
+            None => piece(p0, p1),
         }
     }
 }
 
-/// `extend_aa_line_list` fading out below `sink`'s floor: each end of a segment takes the
-/// weight of its own depth.
+/// The parts of the segment `p0`-`p1` a sunk line draws: cut where it reaches the fade's full
+/// depth (below that it is clear), and split inside the fade so no piece spans more than a
+/// quarter of it. A piece's colour blends linearly between its ends, so a long steep segment
+/// drawn whole would carry the fade's alpha far past its depth.
+pub fn sunk_pieces(
+    p0: (f32, f32),
+    p1: (f32, f32),
+    sink: Sink,
+    mut piece: impl FnMut((f32, f32), (f32, f32)),
+) {
+    let end = sink.floor + sink.depth.max(1e-3);
+    if p0.1 > end && p1.1 > end {
+        return;
+    }
+    // From the point inside to the one past the end, cut at the end.
+    let cut = |inside: (f32, f32), outside: (f32, f32)| {
+        let t = (end - inside.1) / (outside.1 - inside.1);
+        (inside.0 + (outside.0 - inside.0) * t, end)
+    };
+    let (a, b) = (
+        if p0.1 > end { cut(p1, p0) } else { p0 },
+        if p1.1 > end { cut(p0, p1) } else { p1 },
+    );
+    let zone = |y: f32| y.clamp(sink.floor, end);
+    let span = (zone(b.1) - zone(a.1)).abs();
+    let count = ((span / (sink.depth.max(1e-3) * 0.25)).ceil() as usize).clamp(1, 8);
+    let at = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    for i in 0..count {
+        piece(
+            at(i as f32 / count as f32),
+            at((i + 1) as f32 / count as f32),
+        );
+    }
+}
+
+/// `extend_aa_line_list` fading out below `sink`'s floor (`extend_coloured_line` in one colour).
 pub fn extend_sunk_line(
     out: &mut Vec<SdfInstance>,
     pts: &[(f32, f32)],
@@ -600,18 +649,7 @@ pub fn extend_sunk_line(
     clip: ClipTransform,
     sink: Sink,
 ) {
-    let width = stroke.max(0.1);
-    for &[p0, p1] in pts.array_windows() {
-        let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
-        let (w0, w1) = (sink.weight(p0.1), sink.weight(p1.1));
-        if (dx * dx + dy * dy) >= 1e-8 && (w0 > 0.0 || w1 > 0.0) {
-            let (c0, c1) = (
-                crate::util::color::rgba_scale_alpha(color, w0),
-                crate::util::color::rgba_scale_alpha(color, w1),
-            );
-            out.push(line_instance(p0, p1, c0, c1, width, clip));
-        }
-    }
+    extend_coloured_line(out, pts, stroke, clip, Some(sink), |_| color);
 }
 
 /// `extend_keyline` that, given a `sink`, fades each column by the depth of its top below the
@@ -812,6 +850,25 @@ mod keyline_tests {
         let mut plain = Vec::new();
         extend_aa_line_list(&mut plain, &pts, 2.0, [1.0; 4], clip);
         assert_eq!(out.len(), 8, "segments ending at or above 140 px");
+        // A long steep segment straight through the fade: cut at its depth and split in it, so
+        // nothing is drawn past 140 px and the alpha follows the fade, not the segment's length.
+        let mut steep = Vec::new();
+        extend_sunk_line(
+            &mut steep,
+            &[(0.0, 90.0), (10.0, 600.0)],
+            2.0,
+            [1.0; 4],
+            clip,
+            sink,
+        );
+        assert!(steep.len() >= 4, "{}", steep.len());
+        // The clip maps y in 0..300 to 1..-1.
+        let y = |clip_y: f32| (1.0 - clip_y) * 150.0;
+        let (a, b) = (y(steep[0].p0[1]), y(steep.last().unwrap().p1[1]));
+        assert!(
+            (a - 90.0).abs() < 1e-2 && (b - 140.0).abs() < 1e-2,
+            "{a} {b}"
+        );
         let bytes = |v: &[SdfInstance]| bytemuck::cast_slice::<_, u8>(v).to_vec();
         assert_eq!(
             bytes(&out[..4]),

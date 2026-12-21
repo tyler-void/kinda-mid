@@ -387,6 +387,12 @@ impl SpectrumState {
             .find_map(|slot| Some(trace_db(&snap.traces[(*slot)?], SpectrumWeightingMode::Raw)))
             .map_or([0.0; PITCH_CLASSES], |db| chroma(bins, db, snap.floor_db));
         let (settings, db_range, lowest) = (&self.settings, self.db_range, self.lowest());
+        // On the open floor, where the line has faded out below the floor (render's SINK_DEPTH
+        // over the plot's height; the widget spans the window), never deeper than it may sink.
+        let sunk = self.open_floor.then(|| {
+            let depth = render::SINK_DEPTH / (render::REFERENCE_HEIGHT * self.plot_fraction);
+            (-depth).max(lowest)
+        });
 
         for ((((points, spare), trace), weighting), bands) in self
             .points
@@ -409,14 +415,18 @@ impl SpectrumState {
             }
             let points = Arc::get_mut(points).expect("unshared spectrum geometry");
             points.clear();
+            let rest = FloorRest {
+                capture: snap.floor_db,
+                sunk,
+            };
             match bands {
                 Some(bands) => build_band_points_into(
                     points,
                     settings,
                     (min_f, max_f),
                     bands,
-                    db_range,
-                    lowest,
+                    (db_range, lowest),
+                    rest,
                 ),
                 None => build_single_points_into(
                     points,
@@ -426,6 +436,7 @@ impl SpectrumState {
                     trace_db(&snap.traces[trace], weighting),
                     (&self.x_cache, &self.bin_octaves),
                     (db_range, lowest),
+                    rest,
                 ),
             }
         }
@@ -933,6 +944,7 @@ fn trace_db(trace: &SpectrumTraceSnapshot, mode: SpectrumWeightingMode) -> &[f32
 
 /// One point per bin. `columns` are the cached x positions and tilt octaves per bin;
 /// `(db_range, lowest)` the level scale and how far below its floor a point may sink.
+#[allow(clippy::too_many_arguments)]
 fn build_single_points_into(
     out: &mut Vec<[f32; 2]>,
     settings: &SpectrumSettings,
@@ -941,16 +953,20 @@ fn build_single_points_into(
     db: &[f32],
     (x_cache, bin_octaves): (&[f32], &[f32]),
     (db_range, lowest): ((f32, f32), f32),
+    rest: FloorRest,
 ) {
     let bins = &snap.frequency_bins;
     let tilt = settings.tilt_db.get();
     // Levels at the captured floor are unknown, so tilt leaves them at rest.
     let mut push = |x, m: f32, octaves: f32| {
-        let y = if m <= snap.floor_db {
-            0.0
+        // At or under the capture floor the level is unknown. A NaN is not: it stays NaN, and
+        // the point is dropped below, as 0.1 drops it.
+        let known = if m <= snap.floor_db {
+            None
         } else {
-            level_down_to(m + tilt * octaves, db_range, lowest)
+            Some(level_down_to(m + tilt * octaves, db_range, lowest))
         };
+        let y = rest.y(known, m - rest.capture);
         if y.is_finite() {
             out.push([x, y]);
         }
@@ -969,6 +985,42 @@ fn build_single_points_into(
     push(x_cache[x_cache.len() - 1], m, octaves);
     if settings.reverse_frequency {
         out.reverse();
+    }
+}
+
+/// On the open floor, how many dB above the capture floor a level starts to sink toward where
+/// the line has faded out, so it keeps falling into the fade instead of resting on the floor.
+const SINK_MARGIN_DB: f32 = 6.0;
+
+/// Where levels at and near the capture floor are drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FloorRest {
+    /// The capture floor (dB): at or under it a level is unknown (`NEG_INFINITY` in a band).
+    capture: f32,
+    /// On the open floor, the y (in plot heights, below 0) at which the line has faded out
+    /// (render's SINK_DEPTH); `None` elsewhere.
+    sunk: Option<f32>,
+}
+
+impl FloorRest {
+    /// The y of a level drawn at `y` (`None`: at or under the capture floor), `margin` dB above
+    /// the capture floor. 0.1, and the stacked layout: an unknown level rests on the floor (0).
+    /// The open floor: it rests at `sunk`, faded out, and the last SINK_MARGIN_DB above the
+    /// capture floor lead down to it, so a band falling into silence keeps falling, then fades,
+    /// and one hovering at the capture floor does not flip between the floor and the fade.
+    fn y(self, y: Option<f32>, margin: f32) -> f32 {
+        match (self.sunk, y) {
+            (None, y) => y.unwrap_or(0.0),
+            (Some(sunk), None) => sunk,
+            (Some(sunk), Some(y)) => {
+                let t = if margin.is_finite() {
+                    (margin / SINK_MARGIN_DB).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                sunk + (y - sunk) * t
+            }
+        }
     }
 }
 
@@ -1296,16 +1348,15 @@ fn build_band_points_into(
     settings: &SpectrumSettings,
     range: (f32, f32),
     bands: &[(f32, f32)],
-    db_range: (f32, f32),
-    lowest: f32,
+    (db_range, lowest): ((f32, f32), f32),
+    rest: FloorRest,
 ) {
     let x_of = view_x(settings, range);
     out.extend(bands.iter().filter_map(|&(center, db)| {
-        let y = if db.is_finite() {
-            level_down_to(db, db_range, lowest)
-        } else {
-            0.0
-        };
+        let y = rest.y(
+            db.is_finite().then(|| level_down_to(db, db_range, lowest)),
+            db - rest.capture,
+        );
         let point = [x_of(center), y];
         point.iter().all(|v| v.is_finite()).then_some(point)
     }));
@@ -2132,10 +2183,94 @@ mod tests {
             &[0.0, f32::NAN, -10.0, f32::INFINITY],
             (&[0.0, 0.5, 1.0], &[0.0; 4]),
             ((SpectrumSettings::default().floor_db.get(), MAX_DB), 0.0),
+            FloorRest {
+                capture: -120.0,
+                sunk: None,
+            },
         );
 
         assert_eq!(points.len(), 2);
         assert!(points.iter().flatten().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn off_the_open_floor_a_level_at_the_capture_floor_still_rests_on_the_floor() {
+        let rest = FloorRest {
+            capture: -98.0,
+            sunk: None,
+        };
+        assert_eq!(rest.y(None, f32::NEG_INFINITY), 0.0);
+        for (y, margin) in [(-0.3, 0.5), (0.02, 1.0), (0.4, 40.0)] {
+            assert_eq!(
+                rest.y(Some(y), margin),
+                y,
+                "0.1 draws a known level as it is"
+            );
+        }
+    }
+
+    #[test]
+    fn on_the_open_floor_silence_rests_faded_and_near_it_leads_down_there() {
+        let sunk = -0.05;
+        let rest = FloorRest {
+            capture: -98.0,
+            sunk: Some(sunk),
+        };
+        assert_eq!(rest.y(None, f32::NEG_INFINITY), sunk, "unknown: fully sunk");
+        assert_eq!(
+            rest.y(Some(0.3), SINK_MARGIN_DB),
+            0.3,
+            "well above the capture floor"
+        );
+        assert_eq!(rest.y(Some(0.3), 40.0), 0.3);
+        assert_eq!(
+            rest.y(Some(0.01), 0.0),
+            sunk,
+            "at the capture floor: as sunk as silence"
+        );
+        let halfway = rest.y(Some(0.01), SINK_MARGIN_DB * 0.5);
+        assert!((halfway - (sunk + 0.01) * 0.5).abs() < 1e-6, "{halfway}");
+    }
+
+    #[test]
+    fn on_the_open_floor_a_band_easing_into_silence_keeps_falling_then_fades_without_a_jump() {
+        // The worst case: the tilt lifts the capture floor to the display floor (the top
+        // octave), so a band just above the capture floor would draw on the floor itself.
+        let capture = -98.0;
+        let db_range = (capture, 0.0);
+        let sunk = -0.05;
+        let rest = FloorRest {
+            capture,
+            sunk: Some(sunk),
+        };
+        let dt = 1.0 / 60.0;
+        let mut ease = BandEase::default();
+        let mut ys = Vec::new();
+        for frame in 0..900 {
+            let mut bands = vec![(16_000.0, if frame == 0 { -60.0 } else { f32::NEG_INFINITY })];
+            ease.apply(&mut bands, dt, (0.03, 0.22), capture);
+            let db = bands[0].1;
+            let y = rest.y(
+                db.is_finite().then(|| level_down_to(db, db_range, -0.8)),
+                db - capture,
+            );
+            ys.push(y);
+        }
+        assert_eq!(*ys.last().unwrap(), sunk, "it ends silent, fully sunk");
+        let steps: Vec<f32> = ys.array_windows().map(|[a, b]| b - a).collect();
+        assert!(
+            steps.iter().all(|&step| step <= 1e-6),
+            "it never rises while it falls"
+        );
+        let biggest = steps.iter().fold(0.0_f32, |big, &step| big.max(-step));
+        // About 20 dB/s over a 98 dB scale is ~0.0034 a frame; the lead-down adds ~0.006.
+        assert!(
+            biggest < 0.3 * -sunk,
+            "no jump: the biggest step was {biggest}"
+        );
+        // Before reaching the fade's depth it passes through the fade, over several frames.
+        let in_fade = ys.iter().filter(|&&y| y < 0.0 && y > sunk).count();
+        assert!(in_fade >= 10, "{in_fade} frames in the fade");
     }
 
     // Bins 0..=n at a 10 Hz spacing, every one at `db`.
