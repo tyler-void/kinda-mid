@@ -265,8 +265,10 @@ impl VisualsPage {
         self.arrangement = arrangement;
         let open = arrangement == Arrangement::Open;
         for slot in &self.panes {
-            if let VisualContent::Stereometer(state) = &slot.content {
-                state.borrow_mut().set_open_floor(open);
+            match &slot.content {
+                VisualContent::Stereometer(state) => state.borrow_mut().set_open_floor(open),
+                VisualContent::Spectrum(state) => state.borrow_mut().set_open_floor(open),
+                _ => {}
             }
         }
         let top = match arrangement {

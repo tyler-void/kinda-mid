@@ -92,6 +92,8 @@ crate::macros::default_struct! {
         plot_fraction: f32 = 1.0,
         // The height of the window this visual is in (the keyline scales with it).
         window_height: f32 = KEYLINE_REFERENCE_HEIGHT,
+        // Whether it is on the open floor, where the line fades out below the plot's floor.
+        open_floor: bool = false,
         // Where the bass, mids and treble sit between the speakers, from the latest snapshot.
         stereo: crate::visuals::stereo_bands::Placement = Default::default(),
         // Bass, mid and treble levels for the backdrop, 0..1 on the displayed level scale.
@@ -183,8 +185,6 @@ impl SpectrumState {
         self.chroma
     }
 
-    /// Lets the curve sink below the plot's floor into the lower `below` share of the widget,
-    /// instead of resting on the floor; 0 keeps the plot filling the widget.
     /// The height of the window this visual is drawn in.
     pub(crate) fn set_window_height(&mut self, height: f32) {
         if (height - self.window_height).abs() > 0.5 {
@@ -193,6 +193,16 @@ impl SpectrumState {
         }
     }
 
+    /// Whether it sits on the open floor: there the line fades out below the plot's floor.
+    pub(crate) fn set_open_floor(&mut self, open: bool) {
+        if open != self.open_floor {
+            self.open_floor = open;
+            self.geometry.invalidate();
+        }
+    }
+
+    /// Lets the curve sink below the plot's floor into the lower `below` share of the widget,
+    /// instead of resting on the floor; 0 keeps the plot filling the widget.
     pub(crate) fn set_overflow(&mut self, below: f32) {
         let fraction = (1.0 - below).clamp(0.2, 1.0);
         if (fraction - self.plot_fraction).abs() > f32::EPSILON {
@@ -760,6 +770,7 @@ impl SpectrumState {
                 .then(|| keyline_width(render::KEYLINE_WIDTH, self.window_height)),
             plot_fraction: self.plot_fraction,
             afterglow: self.afterglow_shown(),
+            sink_fade: self.open_floor,
             melody: self.melody.clone(),
         })
     }

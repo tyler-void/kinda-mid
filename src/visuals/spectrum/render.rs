@@ -15,9 +15,9 @@ use crate::visuals::palettes::spectrum::DEFAULT_POSITIONS;
 pub(in crate::visuals) const KEYLINE_WIDTH: f32 = 5.0;
 use crate::visuals::render::common::{
     ClipTransform, GeometryFingerprint, GeometryScratch, QuarterTurn, RadialDotTemplate,
-    SdfInstance, SdfPipeline, baseline_segment_instance, decimate_line, extend_aa_line_list,
-    extend_keyline, gradient_quad_instance, keyline_color, line_instance, line_point_budget,
-    pack_f32_pair, quad_instance, turn_instances,
+    SdfInstance, SdfPipeline, Sink, baseline_segment_instance, decimate_line, extend_aa_line_list,
+    extend_keyline_sunk, extend_sunk_line, gradient_quad_instance, keyline_color, line_instance,
+    line_point_budget, pack_f32_pair, quad_instance, turn_instances,
 };
 
 pub(super) const RAMP_SIZE: usize = DEFAULT_POSITIONS.len();
@@ -31,6 +31,9 @@ const SMOOTH_SUBDIVISIONS: usize = 6;
 // MelodyThread (docs/design/desk-deltas.md). Lengths are in the 1720x1440 reference window's
 // pixels, scaled by the spectrum's bounds height (in the stacked layout it spans the window).
 const REFERENCE_HEIGHT: f32 = 1440.0;
+/// On the open floor, how far below the plot's floor (px of a 1440-px-tall window) the line has
+/// faded out: the floor is at 806, the scope's loud swings reach up to about 875.
+const SINK_DEPTH: f32 = 40.0;
 // `contour-lavender`, already the voice's colour in 0.1 (the backdrop's lips).
 const THREAD_COLOR: Color = Color::from_rgb8(180, 190, 254);
 const THREAD_ALPHA: f32 = 0.85;
@@ -70,6 +73,9 @@ pub struct SpectrumParams {
     pub plot_fraction: f32,
     // Draws the line's afterglow under it (line modes only).
     pub afterglow: bool,
+    // The open floor: the line fades out within SINK_DEPTH below the plot's floor, where the
+    // scope's lane is, instead of sinking through it as 0.1's stacked layout lets it.
+    pub sink_fade: bool,
     // MelodyThread, when it is on.
     pub melody: Option<MelodyParams>,
 }
@@ -254,18 +260,53 @@ impl SpectrumParams {
         if let Some(melody) = &self.melody {
             self.build_thread(vertices, clip, bounds, &melody.points);
         }
-        extend_aa_line_list(
-            vertices,
-            points2,
-            SECONDARY_LINE_THICKNESS,
-            self.secondary_line_color,
-            clip,
-        );
+        let sink = self.sink_fade.then(|| Sink {
+            floor: baseline,
+            depth: SINK_DEPTH * self.reference_scale(),
+        });
+        match sink {
+            Some(sink) => extend_sunk_line(
+                vertices,
+                points2,
+                SECONDARY_LINE_THICKNESS,
+                self.secondary_line_color,
+                clip,
+                sink,
+            ),
+            None => extend_aa_line_list(
+                vertices,
+                points2,
+                SECONDARY_LINE_THICKNESS,
+                self.secondary_line_color,
+                clip,
+            ),
+        }
         // The keyline: the line's own path in crust, under it, as the union of its stroke.
         if let Some(width) = self.keyline {
-            extend_keyline(vertices, spans, points, width, keyline_color(), clip, 0.0);
+            extend_keyline_sunk(
+                vertices,
+                spans,
+                points,
+                width,
+                keyline_color(),
+                clip,
+                0.0,
+                sink,
+            );
         }
-        extend_aa_line_list(vertices, points, self.line_width, self.line_color, clip);
+        match sink {
+            Some(sink) => {
+                extend_sunk_line(
+                    vertices,
+                    points,
+                    self.line_width,
+                    self.line_color,
+                    clip,
+                    sink,
+                );
+            }
+            None => extend_aa_line_list(vertices, points, self.line_width, self.line_color, clip),
+        }
         if let Some((at, loudness)) = self.melody.as_ref().and_then(|melody| melody.bead) {
             let scale = self.reference_scale();
             let (x, y) = normalized_to_cartesian(bounds, at);
@@ -773,6 +814,7 @@ mod tests {
             plot_fraction: 0.6,
             keyline: None,
             afterglow: false,
+            sink_fade: false,
             melody: Some(MelodyParams {
                 points: Arc::new(points),
                 bead: None,

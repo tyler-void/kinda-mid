@@ -553,6 +553,61 @@ pub fn extend_keyline(
     clip: ClipTransform,
     fade: f32,
 ) {
+    extend_keyline_sunk(out, spans, pts, width, color, clip, fade, None);
+}
+
+/// How a line fades where it sinks below a floor: full at `floor` (a y in px, down is +), gone
+/// `depth` px below it, smoothly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sink {
+    pub floor: f32,
+    pub depth: f32,
+}
+
+impl Sink {
+    pub fn weight(self, y: f32) -> f32 {
+        let t = ((y - self.floor) / self.depth.max(1e-3)).clamp(0.0, 1.0);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// `extend_aa_line_list` fading out below `sink`'s floor: each end of a segment takes the
+/// weight of its own depth.
+pub fn extend_sunk_line(
+    out: &mut Vec<SdfInstance>,
+    pts: &[(f32, f32)],
+    stroke: f32,
+    color: [f32; 4],
+    clip: ClipTransform,
+    sink: Sink,
+) {
+    let width = stroke.max(0.1);
+    for &[p0, p1] in pts.array_windows() {
+        let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+        let (w0, w1) = (sink.weight(p0.1), sink.weight(p1.1));
+        if (dx * dx + dy * dy) >= 1e-8 && (w0 > 0.0 || w1 > 0.0) {
+            let (c0, c1) = (
+                crate::util::color::rgba_scale_alpha(color, w0),
+                crate::util::color::rgba_scale_alpha(color, w1),
+            );
+            out.push(line_instance(p0, p1, c0, c1, width, clip));
+        }
+    }
+}
+
+/// `extend_keyline` that, given a `sink`, fades each column by the depth of its top below the
+/// floor, so it goes no deeper than the line it shadows.
+#[allow(clippy::too_many_arguments)]
+pub fn extend_keyline_sunk(
+    out: &mut Vec<SdfInstance>,
+    spans: &mut Vec<f32>,
+    pts: &[(f32, f32)],
+    width: f32,
+    color: [f32; 4],
+    clip: ClipTransform,
+    fade: f32,
+    sink: Option<Sink>,
+) {
     let Some((left, columns)) = keyline_spans(pts, width, spans) else {
         return;
     };
@@ -560,7 +615,8 @@ pub fn extend_keyline(
     let half = KEYLINE_FEATHER * 0.5;
     for (c, &[top, bottom]) in spans[2 * columns..].as_chunks::<2>().0.iter().enumerate() {
         let x0 = left + c as f32;
-        let alpha = color[3] * weight(x0 + 0.5);
+        let sunk = sink.map_or(1.0, |sink| sink.weight(top));
+        let alpha = color[3] * weight(x0 + 0.5) * sunk;
         if top.is_nan() || alpha <= 0.0 {
             continue;
         }
@@ -712,6 +768,37 @@ mod keyline_tests {
         assert!(two_away > 27.5 && two_away < 50.0 - 2.5, "{two_away}");
         let reversed: Vec<_> = pts.iter().rev().copied().collect();
         assert_eq!(union(&reversed, 5.0), spans);
+    }
+
+    #[test]
+    fn a_sunk_line_fades_out_below_the_floor_and_is_untouched_above_it() {
+        let sink = Sink {
+            floor: 100.0,
+            depth: 40.0,
+        };
+        assert_eq!(sink.weight(50.0), 1.0);
+        assert_eq!(sink.weight(100.0), 1.0);
+        assert!((sink.weight(120.0) - 0.5).abs() < 1e-6);
+        assert_eq!(sink.weight(140.0), 0.0);
+        // A line from above the floor down to well below it: nothing drawn past the depth.
+        let pts: Vec<_> = (0..=20)
+            .map(|i| (i as f32 * 10.0, 60.0 + i as f32 * 10.0))
+            .collect();
+        let clip = ClipTransform::from_bounds(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(200.0, 300.0),
+        ));
+        let mut out = Vec::new();
+        extend_sunk_line(&mut out, &pts, 2.0, [1.0; 4], clip, sink);
+        let mut plain = Vec::new();
+        extend_aa_line_list(&mut plain, &pts, 2.0, [1.0; 4], clip);
+        assert_eq!(out.len(), 8, "segments ending at or above 140 px");
+        let bytes = |v: &[SdfInstance]| bytemuck::cast_slice::<_, u8>(v).to_vec();
+        assert_eq!(
+            bytes(&out[..4]),
+            bytes(&plain[..4]),
+            "above the floor: the plain line"
+        );
     }
 
     #[test]

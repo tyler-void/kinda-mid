@@ -54,8 +54,10 @@ const FIELD_BAND_COLORS: [Color; BAND_COUNT] = [
 ];
 const FIELD_BAND_ALPHA: f32 = 0.55;
 // The rim's stroke (px) and alpha: base + per unit of loudness.
-const RIM_WIDTH: (f32, f32) = (1.2, 7.0);
-const RIM_ALPHA: (f32, f32) = (0.30, 0.45);
+// The rim reads as texture behind the scope (docs/design/desk-deltas.md's hierarchy): at most
+// 3 px at 40%. It was 8.2 px at 75%, the loudest thing on screen.
+const RIM_WIDTH: (f32, f32) = (1.0, 2.0);
+const RIM_ALPHA: (f32, f32) = (0.18, 0.22);
 // The widest rim's half: the disc is drawn this much smaller, so the rim is never cut.
 const RIM_INSET: f32 = (RIM_WIDTH.0 + RIM_WIDTH.1) * 0.5;
 const RIM_SEGMENTS_PER_HALF_TURN: usize = 64;
@@ -74,23 +76,17 @@ fn rim_width(loudness: f32) -> f32 {
     RIM_WIDTH.0 + RIM_WIDTH.1 * loudness.clamp(0.0, 1.0)
 }
 
-// From `ink` toward `in_phase` as L and R agree (correlation 1), toward `out_of_phase` as they
-// cancel (-1); its alpha scaled by 0.30 + 0.45 x loudness.
-fn rim_color(
-    ink: [f32; 4],
-    in_phase: [f32; 4],
-    out_of_phase: [f32; 4],
-    correlation: f32,
-    loudness: f32,
-) -> [f32; 4] {
-    let correlation = correlation.clamp(-1.0, 1.0);
-    let toward = if correlation >= 0.0 {
-        in_phase
-    } else {
-        out_of_phase
-    };
-    let color = lerp_rgba(ink, toward, correlation.abs());
+// `ink` while L and R agree, toward `out_of_phase` only as they cancel (correlation below 0):
+// music's correlation is nearly always positive, so an in-phase tint would be on all the time.
+// Its alpha scaled by 0.18 + 0.22 x loudness.
+fn rim_color(ink: [f32; 4], out_of_phase: [f32; 4], correlation: f32, loudness: f32) -> [f32; 4] {
+    let color = lerp_rgba(ink, out_of_phase, cancelling(correlation));
     rgba_scale_alpha(color, RIM_ALPHA.0 + RIM_ALPHA.1 * loudness.clamp(0.0, 1.0))
+}
+
+// How far L and R cancel: 0 for any positive correlation, 1 fully out of phase.
+fn cancelling(correlation: f32) -> f32 {
+    (-correlation).clamp(0.0, 1.0)
 }
 
 fn corr_opacity(age: usize, trail_len: usize) -> f32 {
@@ -443,7 +439,6 @@ impl StereometerParams {
         let palette = &self.palette;
         let color = rim_color(
             palette[slot::CORR_CENTER],
-            palette[slot::CORR_POSITIVE],
             palette[slot::CORR_NEGATIVE],
             field.correlation,
             field.loudness,
@@ -504,12 +499,14 @@ impl StereometerParams {
             .copied()
             .unwrap_or(0.0)
             .clamp(-1.0, 1.0);
-        let base = if correlation >= 0.0 {
-            self.palette[slot::CORR_POSITIVE]
-        } else {
-            self.palette[slot::CORR_NEGATIVE]
-        };
-        let color = [base[0], base[1], base[2], 0.10 + 0.22 * correlation.abs()];
+        // Faint ink while L and R agree; redder and stronger only as they cancel.
+        let cancel = cancelling(correlation);
+        let base = lerp_rgba(
+            self.palette[slot::CORR_CENTER],
+            self.palette[slot::CORR_NEGATIVE],
+            cancel,
+        );
+        let color = [base[0], base[1], base[2], 0.10 + 0.22 * cancel];
         // The upper half circle for a unipolar vector, the whole circle otherwise.
         let sweep = if projection.unipolar {
             std::f32::consts::PI
@@ -710,19 +707,19 @@ mod tests {
     #[test]
     fn rim_follows_loudness_and_correlation() {
         let ink = [0.4, 0.4, 0.5, 1.0];
-        let green = [0.6, 0.9, 0.6, 1.0];
         let red = [0.9, 0.5, 0.6, 1.0];
-        let rim = |correlation, loudness| rim_color(ink, green, red, correlation, loudness);
-        assert_eq!(rim(1.0, 0.0), [0.6, 0.9, 0.6, 0.30]);
-        assert_eq!(rim(0.0, 1.0), [0.4, 0.4, 0.5, 0.75]);
-        assert_eq!(rim(-1.0, 0.0), [0.9, 0.5, 0.6, 0.30]);
+        let rim = |correlation, loudness| rim_color(ink, red, correlation, loudness);
+        // In phase, or anywhere L and R agree, it stays ink.
+        assert_eq!(rim(1.0, 0.0), [0.4, 0.4, 0.5, 0.18]);
+        assert_eq!(rim(0.6, 1.0), [0.4, 0.4, 0.5, 0.40]);
+        assert_eq!(rim(-1.0, 0.0), [0.9, 0.5, 0.6, 0.18]);
         let halfway = rim(-0.5, 0.5);
-        for (channel, expected) in halfway.iter().zip([0.65, 0.45, 0.55, 0.525]) {
+        for (channel, expected) in halfway.iter().zip([0.65, 0.45, 0.55, 0.29]) {
             assert!((channel - expected).abs() < 1e-6, "{halfway:?}");
         }
         assert_eq!(rim(2.0, 3.0), rim(1.0, 1.0));
-        assert_eq!((rim_width(0.0), rim_width(1.0)), (1.2, 8.2));
-        assert_eq!(rim_width(-1.0), 1.2);
+        assert_eq!((rim_width(0.0), rim_width(1.0)), (1.0, 3.0));
+        assert_eq!(rim_width(-1.0), 1.0);
     }
 
     #[test]
