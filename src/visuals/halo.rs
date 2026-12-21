@@ -221,7 +221,7 @@ pub struct HaloState {
     mouth: [Spring; 2],
     // The treble's soft sparks, when they replace the glints.
     sparks: Sparks,
-    // The field the wax feels, when spikes replace the glints (Rosensweig).
+    // The field the pool feels, when its spikes replace the glints (Rosensweig).
     field: rosensweig::Field,
     chord: ChordColours,
 }
@@ -253,7 +253,7 @@ pub(crate) enum Treble {
     Glints,
     /// Soft sparks placed by the treble's pan (PannedSparks).
     Soft,
-    /// Spikes rising from the lava's wax (Rosensweig); on the Halo, 0.1's glints.
+    /// A ferrofluid pool along the open floor's bottom edge (Rosensweig); elsewhere, 0.1's glints.
     Rosensweig,
 }
 
@@ -356,7 +356,7 @@ struct Halo<'a> {
 /// The backdrop, sized to fill; `spectrum` drives the bass pulse when it is shown, and `lava`
 /// draws the lights as merging metaballs instead of soft glows. `open_floor` places the mouth
 /// for the open-floor layout; `treble` says how the treble shows (0.1's glints, soft sparks,
-/// or the wax's spikes); `chroma` colours the lights by the chord being played.
+/// or the open floor's Rosensweig pool); `chroma` colours the lights by the chord being played.
 pub(crate) fn halo<'a, M: 'a>(
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
@@ -395,9 +395,9 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
         let mut state = this.state.borrow_mut();
         let dt = state.tick(Instant::now());
         let frame = state.advance(dt, voices, detail, chroma);
-        // The wax's spikes need wax: on the Halo, Rosensweig shows 0.1's glints.
+        // The Rosensweig pool lies along the open floor's bottom edge: elsewhere, 0.1's glints.
         let treble = match this.treble {
-            Treble::Rosensweig if !lava => Treble::Glints,
+            Treble::Rosensweig if !this.open_floor => Treble::Glints,
             other => other,
         };
         let field = if treble == Treble::Rosensweig {
@@ -422,9 +422,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
             Vec::new()
         };
         let mouth = if this.open_floor { MOUTH_OPEN } else { MOUTH_STACKED };
+        let open_floor = this.open_floor;
         renderer.draw_primitive(
             bounds,
-            HaloParams { bounds, frame, lava, mouth, treble, field, treble_pan, sparks },
+            HaloParams { bounds, frame, lava, open_floor, mouth, treble, field, treble_pan, sparks },
         );
     });
 }
@@ -434,10 +435,11 @@ pub struct HaloParams {
     bounds: Rectangle,
     frame: Frame,
     lava: bool,
+    open_floor: bool,
     mouth: [f32; 4],
-    // How the treble shows, as drawn (Rosensweig only on the lava).
+    // How the treble shows, as drawn (Rosensweig only on the open floor).
     treble: Treble,
-    // Rosensweig: the field (0..1) the wax's spikes grow with, and the treble's pan (-1..1).
+    // Rosensweig: the field (0..1) the pool's spikes stand with, and the treble's pan (-1..1).
     field: f32,
     treble_pan: f32,
     // PannedSparks: the sparks to draw (centre, alpha, width; logical px).
@@ -480,7 +482,7 @@ impl HaloParams {
                 self.bounds.width * scale,
                 self.bounds.height * scale,
                 if self.lava { 1.0 } else { 0.0 },
-                0.0,
+                if self.open_floor { 1.0 } else { 0.0 },
             ],
             voices: [
                 self.frame.energy[1],
@@ -1059,6 +1061,7 @@ mod tests {
                 bounds: Rectangle::new(iced::Point::ORIGIN, iced::Size::new(10.0, 10.0)),
                 frame,
                 lava: false,
+                open_floor: false,
                 mouth: MOUTH_STACKED,
                 treble: Treble::Glints,
                 field: 0.0,

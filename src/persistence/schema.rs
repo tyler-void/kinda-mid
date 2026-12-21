@@ -31,8 +31,8 @@ crate::macros::bounded! {
 crate::macros::choice_enum!(#[derive(Default)] pub enum Backdrop { #[default] Plain => "Plain", Halo => "Halo", Lava => "Lava lamp" });
 
 // How the lit backdrop shows the treble: 0.1's 1-px glints, soft sparks placed by the treble's
-// pan (PannedSparks), or spikes rising from the lava's wax (Rosensweig; lava only, glints on the
-// Halo). docs/design/desk-deltas.md.
+// pan (PannedSparks), or a ferrofluid pool whose spikes stand up along the open floor's bottom
+// edge (Rosensweig; glints on other layouts). docs/design/desk-deltas.md.
 crate::macros::choice_enum!(#[derive(Default)] pub enum Sparks { #[default] Glints => "Glints", Soft => "Soft", Rosensweig => "Rosensweig" });
 
 crate::macros::choice_enum!(#[derive(Default)] pub enum WindowLayout { #[default] Row => "Row", Stacked => "Stacked", Open => "Open floor" });
