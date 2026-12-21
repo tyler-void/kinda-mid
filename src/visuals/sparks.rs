@@ -243,7 +243,8 @@ mod tests {
         let shader = include_str!("render/shaders/halo.wgsl");
         let numbers = |name: &str| -> Vec<f32> {
             let start = shader.find(&format!("const {name} = array")).unwrap();
-            let body = &shader[start..start + shader[start..].find(");\n").unwrap()];
+            // The declaration ends at its first `;`. Not at ");\n": a Windows checkout has CRLF.
+            let body = &shader[start..start + shader[start..].find(';').unwrap()];
             let body = &body[body.find(">(").unwrap() + 2..];
             body.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
                 .filter(|t| t.contains('.'))
