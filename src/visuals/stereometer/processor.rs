@@ -33,21 +33,13 @@ const FIELD_SILENCE_RMS: f32 = 1.0e-4;
 // on the mid axis: correct, but one vertical line. While the whole mix is mono, the bass band is
 // drawn as the delay embedding (m(t), m(t - tau)) of its own mid signal instead of (L, R): a
 // tone at f draws an ellipse of width/height tan(pi f tau), a circle at tau = 1/(4f). The mix
-// counts as mono once its side power, averaged over TAKENS_AVERAGE_S, stays below
-// TAKENS_ENTER_DB re its mid for TAKENS_ENTER_S, and stops as soon as it rises above
-// TAKENS_LEAVE_DB; between, the embedding crossfades in over TAKENS_FADE_S. Only the drawn bass
-// points change: the correlation, the rim and the other bands keep the real L/R.
-//
-// The averaging and the levels are for lossy audio: a streamed mono source is not L = R. On a
-// YouTube mono/stereo test (Opus) the mono part's side sat 49 dB under its mid in the median
-// 21 ms block but 30 dB or less in one block of ten, so a count that restarts at any block above
-// the brief's -50 dB never reached 2 s. Averaged over a second, that part sits at -30 to -44 dB
-// and its stereo part at -5 to -14; of the owner's fifteen tracks the most mono 2 s held is
-// -33 dB, so -40 enters on the first and never on the music.
-const TAKENS_ENTER_DB: f32 = -40.0;
-const TAKENS_LEAVE_DB: f32 = -25.0;
+// counts as mono once its side power stays below TAKENS_ENTER_DB re its mid for
+// TAKENS_ENTER_S, and stops as soon as it rises above TAKENS_LEAVE_DB; between, the embedding
+// crossfades in over TAKENS_FADE_S. Only the drawn bass points change: the correlation, the
+// rim and the other bands keep the real L/R.
+const TAKENS_ENTER_DB: f32 = -50.0;
+const TAKENS_LEAVE_DB: f32 = -40.0;
 const TAKENS_ENTER_S: f32 = 2.0;
-const TAKENS_AVERAGE_S: f32 = 1.0;
 const TAKENS_FADE_S: f32 = 1.0;
 
 crate::macros::default_struct! {
@@ -105,21 +97,14 @@ struct MonoGate {
     mono: bool,
     below_s: f32,
     blend: f32,
-    // The mix's mid and side power per sample, averaged over about TAKENS_AVERAGE_S.
-    mid: f64,
-    side: f64,
 }
 
 impl MonoGate {
-    // One block of `frames` samples (`dt` s) whose full mix summed `mid` and `side` power.
-    fn update(&mut self, mid: f64, side: f64, frames: usize, dt: f32) {
+    // One block of `dt` s whose full mix had `mid` and `side` power.
+    fn update(&mut self, mid: f64, side: f64, dt: f32) {
         // Digital silence says nothing about stereo: hold.
         if mid > 1.0e-12 {
-            let weight = f64::from(1.0 - (-dt / TAKENS_AVERAGE_S).exp());
-            let frames = frames.max(1) as f64;
-            self.mid += (mid / frames - self.mid) * weight;
-            self.side += (side / frames - self.side) * weight;
-            let side_db = (10.0 * (self.side.max(1.0e-30) / self.mid).log10()) as f32;
+            let side_db = (10.0 * (side.max(1.0e-30) / mid).log10()) as f32;
             if self.mono {
                 self.mono = side_db <= TAKENS_LEAVE_DB;
                 self.below_s = 0.0;
@@ -371,8 +356,7 @@ impl StereometerProcessor {
             .for_each(Correlator::flush_denormals);
         self.band_splitter.flush_denormals();
         if takens {
-            self.mono
-                .update(mid_power, side_power, block.frame_count(), block.duration());
+            self.mono.update(mid_power, side_power, block.duration());
         } else {
             self.mono = MonoGate::default();
         }
@@ -539,38 +523,6 @@ mod tests {
     }
 
     #[test]
-    fn takens_enters_on_lossy_mono() {
-        // A mono tone as a lossy codec returns it: side 55 dB under the mid, and every 250 ms a
-        // 21 ms burst of side 32 dB under it (Opus on the owner's mono/stereo test: median -49,
-        // one block in ten at -30 or more). No 2 s run of blocks stays under -40 dB, but the
-        // second's average does (about -42.5 dB): it enters, and stays in.
-        let (quiet, burst) = (
-            0.5 * 10f32.powf(-55.0 / 20.0),
-            0.5 * 10f32.powf(-32.0 / 20.0),
-        );
-        let lossy = move |t: f32| {
-            let m = 0.5 * (std::f32::consts::TAU * 100.0 * t).sin();
-            let level = if (t * 4.0).fract() < 0.084 {
-                burst
-            } else {
-                quiet
-            };
-            let side = level * (std::f32::consts::TAU * 3_000.0 * t).sin();
-            (m + side, m - side)
-        };
-        let run = takens_run(0.001, 8.0, lossy);
-        let first = run
-            .iter()
-            .position(|(frame, _)| frame.mono > 0.0)
-            .expect("it enters");
-        assert!(
-            run[first..].iter().all(|(frame, _)| frame.mono > 0.0),
-            "and stays"
-        );
-        assert!(run.last().unwrap().0.mono > 0.99);
-    }
-
-    #[test]
     fn takens_never_enters_on_stereo() {
         // Two tones a third of a turn apart: side about 5 dB under mid, far from mono.
         let stereo = |t: f32| {
@@ -586,15 +538,15 @@ mod tests {
 
     #[test]
     fn takens_does_not_flap_on_a_stereo_track_with_a_mono_intro() {
-        // 3 s of mono, then stereo whose side wavers around -20 dB (-16 to -26: above the -25 dB
-        // exit, far above a fresh entry's -40 dB): it enters once, leaves once, and stays out.
+        // 3 s of mono, then stereo whose side wavers around -35 dB (above the -40 dB exit but
+        // below a fresh entry's -50 dB): it enters once, leaves once, and stays out.
         let track = |t: f32| {
             let v = 0.5 * (std::f32::consts::TAU * 80.0 * t).sin();
             if t < 3.0 {
                 (v, v)
             } else {
                 let side = 0.5
-                    * 0.1
+                    * 0.018
                     * (1.0 + 0.5 * (t * 3.0).sin())
                     * (std::f32::consts::TAU * 3_000.0 * t).sin();
                 (v + side, v - side)
