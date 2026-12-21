@@ -316,7 +316,7 @@ impl UiApp {
             treble: match window.sparks {
                 Sparks::Glints => Treble::Glints,
                 Sparks::Soft => Treble::Soft,
-                Sparks::Rosensweig => Treble::Rosensweig,
+                Sparks::Lacquer => Treble::Lacquer,
             },
         })
     }

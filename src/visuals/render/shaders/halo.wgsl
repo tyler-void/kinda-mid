@@ -9,13 +9,12 @@ struct Halo {
     // rgb and peak alpha of each light
     lights: array<vec4<f32>, 5>,
     // time (s), bass energy (0..1), brightness (0..1), how the treble shows: 0 glints (0.1),
-    // 1 soft sparks (drawn by sparks.wgsl), 2 the Rosensweig pool (open floor only)
+    // 1 soft sparks (drawn by sparks.wgsl), 2 lacquer (the wax's gloss)
     motion: vec4<f32>,
-    // width, height of the drawn area in physical pixels; z = 1 for the lava lamp, w = 1 on the
-    // open floor
+    // width, height of the drawn area in physical pixels; z = 1 for the lava lamp
     size: vec4<f32>,
-    // mid (voices) and treble envelopes, 0..1; the Rosensweig field (0..1, gated and slowly
-    // eased on the CPU) and the treble's pan (-1 left .. 1 right)
+    // mid (voices) and treble envelopes, 0..1; z = how glossy the wax is (lacquer, 0..1, eased per
+    // section on the CPU)
     voices: vec4<f32>,
     // string and mote colours, cold to hot
     contours: array<vec4<f32>, 4>,
@@ -75,31 +74,21 @@ const LIP_ALPHA: f32 = 0.16;
 const SPARKLE_SHARE: f32 = 0.015;
 const SPARKLE_ALPHA: f32 = 0.35;
 
-// Rosensweig (desk delta 10): a ferrofluid pool along the open floor's bottom edge, whose
-// surface stands up in spikes past a critical field (src/visuals/rosensweig.rs gates and eases
-// the field, and keeps these geometry constants equal to its own). A still place for the
-// treble: the lattice is fixed, only the spikes' height and sharpness change.
-// Spacing and heights as shares of the window's height; the front row's crests at whole
-// spacings, the back row half a spacing over, higher on screen, shorter and darker (a hex
-// lattice seen at a low angle). The pool parts around the stereometer's dome and tapers out at
-// the window's edges; the spikes' tips stay under the scope's lane.
-const POOL_SPACING: f32 = 0.03;
-const POOL_HEIGHT: f32 = 3.0;
-const POOL_SHARPENING: f32 = 3.5;
-const POOL_DEPTH: f32 = 0.035;
-const POOL_BACK_LIFT: f32 = 0.3;
-const POOL_BACK_SCALE: f32 = 0.6;
-const POOL_DOME: f32 = 0.22916667;
-const POOL_DOME_PARTING: f32 = 0.034722222;
-const POOL_EDGE: f32 = 0.05;
-const POOL_STEREO: f32 = 0.5;
-// The fluid: ink (the ground darkened), the back row darker; a lavender sheen on the lit
-// (left) flank of each front spike, and no outline: glossy fluid, not a second line.
-const POOL_INK: f32 = 0.55;
-const POOL_BACK_INK: f32 = 0.4;
-const POOL_ALPHA: f32 = 0.92;
-const POOL_SHEEN: f32 = 0.35;
-const LAVENDER: vec3<f32> = vec3<f32>(0.706, 0.745, 0.996);
+// Lacquer (desk delta 10, son mai): the treble sets how glossy the wax is. The wax is read as a
+// height, sqrt(field - SURFACE) (offset so its edge stays finite), its slope taken from a
+// smoother copy of the field so blob joins do not crease, and lit by one fixed key light from the
+// top left (invented for looks).
+// Gloss 0 is 0.1's matte wax; as it rises the highlight tightens from a broad satin sheen to a
+// small bright lacquer spot, and a faint clear coat catches the light at grazing angles. The
+// highlight is pinned to the light, so it moves only as the wax moves; its peak is capped and
+// rosewater, never white, so it reads as gloss and never hides the curves over the wax.
+const LACQUER_RELIEF: f32 = 0.28;
+const LACQUER_EDGE: f32 = 0.02;
+const KEY_LIGHT: vec3<f32> = vec3<f32>(-0.45, -0.55, 0.70);
+const LACQUER_SHINE: vec2<f32> = vec2<f32>(6.0, 160.0);
+const LACQUER_PEAK: f32 = 0.55;
+const CLEAR_COAT: f32 = 0.12;
+const ROSEWATER: vec3<f32> = vec3<f32>(0.961, 0.878, 0.863);
 
 const TAU: f32 = 6.2831853;
 // How much the bass swells the lights' radius and brightness.
@@ -147,11 +136,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         color = lights(p, size, vmax, time, energy, brightness);
     }
     color += mouth_lines(p, size);
-    // The pool covers only the bottom: above its highest possible tip, nothing to draw.
-    let pool_reach = (POOL_DEPTH + (POOL_BACK_LIFT + POOL_HEIGHT) * POOL_SPACING) * size.y + 2.0;
-    if (halo.motion.w > 1.5 && halo.size.w > 0.5 && p.y > size.y - pool_reach) {
-        color = pool(p, size, color);
-    }
 
     // With treble, a few specks on the lit surfaces catch the light for a moment, like dust in a
     // sunbeam; the bare ground between them stays still.
@@ -277,6 +261,10 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     var field = 0.0;
     var tint = vec3<f32>(0.0);
     var alpha = 0.0;
+    // For the lacquer's normals: the gradient of a smoother copy of the field, sum q^3. The
+    // field's own gradient (of q^2) bends sharply where a blob's reach ends, and a highlight would
+    // show each such bend as a crease; q^3's gradient fades to nothing there.
+    var gradient = vec2<f32>(0.0);
     for (var i = 0u; i < 7u; i++) {
         let blob = BLOBS[i];
         let phase = TAU * time / blob[1] + blob[2];
@@ -289,6 +277,7 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
         let q = clamp(1.0 - dot(p - center, p - center) / (reach * reach), 0.0, 1.0);
         let weight = q * q;
         field += weight;
+        gradient += -6.0 * q * q * (p - center) / (reach * reach);
         let light = halo.lights[u32(blob[5])];
         tint += weight * light.rgb;
         alpha += weight * light.a;
@@ -307,47 +296,32 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     let opacity = alpha * brightness * WAX;
     color = mix(color, tint, glow * glow * 0.35 * opacity);
     color = mix(color, tint, body * opacity);
-    // The treble puts a sheen on the wax's rim, as light on a glossy surface.
-    let sheen = 0.12 + 0.6 * clamp(halo.voices.y, 0.0, 1.0);
-    return color + tint * rim * sheen * opacity;
+    // The treble puts a sheen on the wax's rim, as light on a glossy surface; with lacquer the
+    // wax's gloss carries the treble instead, so the rim keeps only 0.1's resting sheen.
+    let lacquer = halo.motion.w > 1.5;
+    let treble_sheen = select(0.6 * clamp(halo.voices.y, 0.0, 1.0), 0.0, lacquer);
+    color += tint * rim * (0.12 + treble_sheen) * opacity;
+    if (lacquer) {
+        color = lacquer_gloss(color, size, field, gradient, body);
+    }
+    return color;
 }
 
-// The Rosensweig pool over `color` at `p`.
-fn pool(p: vec2<f32>, size: vec2<f32>, color: vec3<f32>) -> vec3<f32> {
-    let field = clamp(halo.voices.z, 0.0, 1.0);
-    let spacing = POOL_SPACING * size.y;
-    // Where the pool lies: parting around the dome, tapering out at the window's edges.
-    let dome = min(POOL_DOME * size.y, size.x * 0.5);
-    let beside = abs(p.x - size.x * 0.5) - dome;
-    let banks = smoothstep(0.0, POOL_DOME_PARTING * size.y, beside)
-        * smoothstep(0.0, POOL_EDGE * size.x, p.x)
-        * smoothstep(0.0, POOL_EDGE * size.x, size.x - p.x);
-    // The front row stands on the pool's front edge; its surface, seen at a low angle, runs
-    // back to the back row's feet.
-    let front = size.y - POOL_DEPTH * size.y * banks;
-    let top = front - POOL_BACK_LIFT * spacing * banks;
-    // Stronger on the side the treble is panned to; sharper and taller with the field.
-    let side = clamp(p.x / size.x * 2.0 - 1.0, -1.0, 1.0);
-    let local = clamp(field * (1.0 + POOL_STEREO * halo.voices.w * side), 0.0, 1.0);
-    let k = 1.0 + POOL_SHARPENING * local;
-    let peak = POOL_HEIGHT * spacing * local * banks;
-    let ink = halo.ground.rgb * POOL_INK;
-    var out = color;
-    // The pool's body.
-    let body = clamp(p.y - top + 0.5, 0.0, 1.0) * step(0.001, banks);
-    out = mix(out, ink, body * POOL_ALPHA);
-    // The back row, behind: half a spacing over, shorter and darker.
-    let back_height = peak * POOL_BACK_SCALE * pow((1.0 + cos(TAU * (p.x / spacing - 0.5))) * 0.5, k);
-    let back = clamp(p.y - (top - back_height) + 0.5, 0.0, 1.0) * step(0.5, back_height);
-    out = mix(out, halo.ground.rgb * POOL_BACK_INK, back * (1.0 - body) * POOL_ALPHA);
-    // The front row, crests at whole spacings.
-    let phase = p.x / spacing;
-    let height = peak * pow((1.0 + cos(TAU * phase)) * 0.5, k);
-    let spike = clamp(p.y - (front - height) + 0.5, 0.0, 1.0) * step(0.5, height);
-    out = mix(out, ink, spike * POOL_ALPHA);
-    // The sheen: the lit (left) flank only, stronger up the spike.
-    let from_crest = fract(phase + 0.5) - 0.5;
-    let flank = smoothstep(0.005, 0.06, -from_crest);
-    let up = clamp((front - p.y) / max(height, 1.0), 0.0, 1.0);
-    return mix(out, LAVENDER, spike * flank * POOL_SHEEN * local * sqrt(up));
+// The wax's gloss over `color`: a key-light highlight and a clear coat, by how glossy it is.
+fn lacquer_gloss(color: vec3<f32>, size: vec2<f32>, field: f32, gradient: vec2<f32>, body: f32) -> vec3<f32> {
+    let gloss = clamp(halo.voices.z, 0.0, 1.0);
+    if (gloss < 0.001 || body < 0.001) {
+        return color;
+    }
+    // The height sqrt(field - SURFACE) and its slope; relief in px (a share of the shorter side).
+    let rise = sqrt(max(field - SURFACE, 0.0) + LACQUER_EDGE);
+    let slope = gradient / (2.0 * rise) * LACQUER_RELIEF * min(size.x, size.y);
+    // Screen y runs down; the surface faces the viewer (z).
+    let normal = normalize(vec3<f32>(-slope.x, -slope.y, 1.0));
+    let light = normalize(KEY_LIGHT);
+    let half_way = normalize(light + vec3<f32>(0.0, 0.0, 1.0));
+    let shine = mix(LACQUER_SHINE.x, LACQUER_SHINE.y, gloss * gloss);
+    let highlight = pow(max(dot(normal, half_way), 0.0), shine) * gloss;
+    let coat = pow(1.0 - clamp(normal.z, 0.0, 1.0), 5.0) * CLEAR_COAT * gloss;
+    return mix(color, ROSEWATER, min(highlight + coat, LACQUER_PEAK) * body);
 }

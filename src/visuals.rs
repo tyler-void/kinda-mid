@@ -88,8 +88,8 @@ pub mod loudness {
 
 pub mod analysis;
 pub(crate) mod envelopes;
+pub(crate) mod lacquer;
 pub(crate) mod onset;
-pub(crate) mod rosensweig;
 pub(crate) mod sparks;
 pub(crate) mod stereo_bands;
 

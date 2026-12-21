@@ -14,9 +14,9 @@
 use crate::dsp::PITCH_CLASSES;
 use crate::util::color::{color_to_rgba, lerp_color};
 use crate::visuals::envelopes::{RELEASE_S, follow};
+use crate::visuals::lacquer;
 use crate::visuals::registry::VisualContent;
 use crate::visuals::render::common::{RenderPipelineSpec, create_render_pipeline};
-use crate::visuals::rosensweig;
 use crate::visuals::sparks::{Sparks, Surfaces};
 use iced::advanced::widget::Widget;
 use iced::{Color, Element, Rectangle};
@@ -221,8 +221,8 @@ pub struct HaloState {
     mouth: [Spring; 2],
     // The treble's soft sparks, when they replace the glints.
     sparks: Sparks,
-    // The field the pool feels, when its spikes replace the glints (Rosensweig).
-    field: rosensweig::Field,
+    // How glossy the wax is, when lacquer replaces the glints.
+    gloss: lacquer::Gloss,
     chord: ChordColours,
 }
 
@@ -239,7 +239,7 @@ impl Default for HaloState {
                 ..Spring::default()
             }; 2],
             sparks: Sparks::default(),
-            field: rosensweig::Field::default(),
+            gloss: lacquer::Gloss::default(),
             chord: ChordColours::default(),
         }
     }
@@ -253,8 +253,8 @@ pub(crate) enum Treble {
     Glints,
     /// Soft sparks placed by the treble's pan (PannedSparks).
     Soft,
-    /// A ferrofluid pool along the open floor's bottom edge (Rosensweig); elsewhere, 0.1's glints.
-    Rosensweig,
+    /// The treble sets how glossy the lava's wax is (lacquer); on the Halo, 0.1's glints.
+    Lacquer,
 }
 
 /// What one frame of the backdrop needs from the music.
@@ -356,7 +356,7 @@ struct Halo<'a> {
 /// The backdrop, sized to fill; `spectrum` drives the bass pulse when it is shown, and `lava`
 /// draws the lights as merging metaballs instead of soft glows. `open_floor` places the mouth
 /// for the open-floor layout; `treble` says how the treble shows (0.1's glints, soft sparks,
-/// or the open floor's Rosensweig pool); `chroma` colours the lights by the chord being played.
+/// or the wax's lacquer); `chroma` colours the lights by the chord being played.
 pub(crate) fn halo<'a, M: 'a>(
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
@@ -395,15 +395,15 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
         let mut state = this.state.borrow_mut();
         let dt = state.tick(Instant::now());
         let frame = state.advance(dt, voices, detail, chroma);
-        // The Rosensweig pool lies along the open floor's bottom edge: elsewhere, 0.1's glints.
+        // Lacquer needs the wax: on the Halo, 0.1's glints.
         let treble = match this.treble {
-            Treble::Rosensweig if !this.open_floor => Treble::Glints,
+            Treble::Lacquer if !lava => Treble::Glints,
             other => other,
         };
-        let field = if treble == Treble::Rosensweig {
-            state.field.step(dt, frame.energy[2])
+        let gloss = if treble == Treble::Lacquer {
+            state.gloss.step(dt, frame.energy[2])
         } else {
-            state.field = rosensweig::Field::default();
+            state.gloss = lacquer::Gloss::default();
             0.0
         };
         let sparks = if treble == Treble::Soft {
@@ -422,10 +422,9 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
             Vec::new()
         };
         let mouth = if this.open_floor { MOUTH_OPEN } else { MOUTH_STACKED };
-        let open_floor = this.open_floor;
         renderer.draw_primitive(
             bounds,
-            HaloParams { bounds, frame, lava, open_floor, mouth, treble, field, treble_pan, sparks },
+            HaloParams { bounds, frame, lava, mouth, treble, gloss, sparks },
         );
     });
 }
@@ -435,13 +434,11 @@ pub struct HaloParams {
     bounds: Rectangle,
     frame: Frame,
     lava: bool,
-    open_floor: bool,
     mouth: [f32; 4],
-    // How the treble shows, as drawn (Rosensweig only on the open floor).
+    // How the treble shows, as drawn (lacquer only on the lava).
     treble: Treble,
-    // Rosensweig: the field (0..1) the pool's spikes stand with, and the treble's pan (-1..1).
-    field: f32,
-    treble_pan: f32,
+    // Lacquer: how glossy the wax is (0 matte .. 1 lacquer).
+    gloss: f32,
     // PannedSparks: the sparks to draw (centre, alpha, width; logical px).
     sparks: Vec<[f32; 4]>,
 }
@@ -475,21 +472,16 @@ impl HaloParams {
                 match self.treble {
                     Treble::Glints => 0.0,
                     Treble::Soft => 1.0,
-                    Treble::Rosensweig => 2.0,
+                    Treble::Lacquer => 2.0,
                 },
             ],
             size: [
                 self.bounds.width * scale,
                 self.bounds.height * scale,
                 if self.lava { 1.0 } else { 0.0 },
-                if self.open_floor { 1.0 } else { 0.0 },
+                0.0,
             ],
-            voices: [
-                self.frame.energy[1],
-                self.frame.energy[2],
-                self.field,
-                self.treble_pan.clamp(-1.0, 1.0),
-            ],
+            voices: [self.frame.energy[1], self.frame.energy[2], self.gloss, 0.0],
             contours: CONTOURS.map(color_to_rgba),
             strings: std::array::from_fn(|i| {
                 std::array::from_fn(|j| self.frame.strings[i * 4 + j])
@@ -1061,11 +1053,9 @@ mod tests {
                 bounds: Rectangle::new(iced::Point::ORIGIN, iced::Size::new(10.0, 10.0)),
                 frame,
                 lava: false,
-                open_floor: false,
                 mouth: MOUTH_STACKED,
                 treble: Treble::Glints,
-                field: 0.0,
-                treble_pan: 0.0,
+                gloss: 0.0,
                 sparks: Vec::new(),
             };
             params.uniforms(1.0).lights

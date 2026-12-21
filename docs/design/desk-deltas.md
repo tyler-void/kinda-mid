@@ -27,7 +27,7 @@ Tyler kept all nine deltas and the hierarchy rule. Each delta is an option, off 
 7. StereoField
 8. ChordColours
 9. MelodyThread (pitch from the mix for now; the isolated vocal later)
-10. Rosensweig (a third value of PannedSparks' `sparks` option; a ferrofluid pool on the open floor)
+10. Lacquer (a third value of PannedSparks' `sparks` option: the treble sets how glossy the wax is)
 
 ---
 
@@ -194,28 +194,27 @@ The melody's pitch drips off the spectrum line, at the frequency where it was su
 
 ---
 
-## Rosensweig
+## Lacquer
 
-The treble as a still place of its own: on the open floor, a low pool of dark ferrofluid lies along the window's bottom edge, and past a critical field its surface stands up in a lattice of spikes, as a ferrofluid does under a magnet. The lattice never moves; only the spikes' height and sharpness change, slowly, with the music's sections.
+The treble sets how glossy the lava's wax is: sơn mài. Little treble leaves 0.1's matte wax; a section full of it turns the wax to lacquer, with a tight highlight from one fixed light and a faint clear coat at grazing angles. The wax already moves with the bass; the treble changes only its surface.
 
-**The idea:** tweeters carry ferrofluid in their voice-coil gap. Here the pool is that fluid and the treble is the magnet. Past a critical field, a ferrofluid surface jumps (hysteretically) from flat to a lattice of spikes: the Rosensweig or normal-field instability.
+**How it got here** (three tries, 2026-12-21; Tyler's verdicts):
+1. **Rosensweig spikes on the wax** (a ferrofluid's normal-field instability: past a critical field its surface breaks into spikes): fun to look at but tiring to the eyes ("nhìn vui nhưng mệt mắt"). The wax already moves with the bass, so the eye followed two motions on one object.
+2. **A still ferrofluid pool** along the open floor's bottom edge, its spikes rising with sections: it did not blend. Dark ink against the lit wax and lights looked dead next to the rest.
+3. **Chladni figures** (sand on a plate's nodal lines, after Alistair Roberts' *Blackbody* catalogue, #41): too abstract to read; it looked like a sigil.
 
-**Where it moved, and why:** the first version (2026-12-21) grew the spikes on the lava's wax. Tyler's verdict on its captures: fun to look at but tiring to the eyes ("nhìn vui nhưng mệt mắt"). The wax already moves with the bass, so the eye followed two motions on one object. The treble needs a still place of its own, so the spikes moved off the wax into a pool along the bottom edge, and the wax went back to 0.1's rim. Per-hat detail stays in BandScope's mauve shimmer; the pool changes with sections.
+What carried over: the treble moves the wax's surface, not a new object, and it changes with sections, never with a hat (per-hat detail stays in BandScope's mauve shimmer).
 
-**Sources:**
-- Cowley, M. D., and Rosensweig, R. E. (1967), "The interfacial stability of a ferromagnetic fluid", *Journal of Fluid Mechanics* 30(4): the instability.
-- Gollwitzer, C., Rehberg, I., and Richter, R. (2006), "Via hexagons to squares in ferrofluids: experiments on hysteretic surface transformations under variation of the normal magnetic field", [arXiv:nlin/0607059](https://arxiv.org/abs/nlin/0607059): the hysteretic jump from flat to spikes.
-- Gollwitzer, C., Matthies, G., Richter, R., Rehberg, I., and Tobiska, L. (2006), "The surface topography of a magnetic fluid: a quantitative comparison between experiment and numerical simulation", [arXiv:nlin/0604009](https://arxiv.org/abs/nlin/0604009): the spikes' shape. (First cited here as Richter & Barashenkov; their paper is [arXiv:nlin/0504009](https://arxiv.org/abs/nlin/0504009), "Two-dimensional solitons on the surface of magnetic fluids", on single spikes in the hysteretic regime.)
+**The delta** (all numbers starting points, to tune by eye):
+- **The wax as a height:** sqrt(field − surface level), offset slightly so its edge stays finite. Its slope, for the normals, comes from a smoother copy of the field (Σ q³ instead of the drawn Σ q²): the drawn field's slope bends sharply where each blob's reach ends, and a highlight shows every such bend as a crease. Relief: 28% of the shorter side.
+- **One fixed key light, top left.** It is invented for looks: there is no light in the scene, and the Halo's lights are colours, not sources. Being fixed, the highlight is pinned to it and moves only because the wax moves: no motion of its own.
+- **Treble sets roughness.** A Blinn highlight whose exponent runs from 6 (satin: a broad, soft sheen) to 160 (lacquer: a tight, bright spot) with the gloss squared, its strength rising with the gloss; plus a faint clear-coat Fresnel, (1 − n·v)⁵ × 0.12, at grazing angles.
+- **Per section:** the gloss eases toward the treble envelope's held peak (let go over 0.6 s) over about 1 s, both ways; full matte below a held treble of 0.2, full lacquer above 0.7.
+- **Capped:** the highlight's mix toward rosewater (never pure white) peaks at 55%, so it reads as gloss, not a sticker, and never hides the curves passing over the wax.
+- **It replaces the treble's rim sheen:** with lacquer on, the rim keeps only 0.1's resting sheen and the gloss carries the treble; they do not stack.
 
-**The delta**, each trait with one job (all numbers starting points, to tune by eye):
-- **The pool:** a low dark band along the open floor's bottom edge (3.5% of the height, plus the back row's feet). The stereometer's dome sits in it and parts it: the pool and its spikes taper to nothing over about 50 px (of 1440) beside the dome, and taper out over 5% of the width at the window's left and right edges. Spike tips stay below the scope's lane (under 1190 of 1440): at full field they reach about 1260.
-- **A fixed lattice:** two staggered rows, a hex lattice seen at a low angle. The front row's crests stand at whole spacings (3% of the window's height, fixed in pixels, scaled with the window); the back row half a spacing over, 0.3 spacings higher on screen, 60% as tall and darker. Only height and sharpness change: nothing slides sideways.
-- **Shape:** profile ((1 + cos 2πu) / 2)^k, k = 1 + 3.5 × field: near threshold a soft bump (the fundamental mode), at full field a sharp cone; up to 3 spacings tall.
-- **Field and hysteresis**, as the real instability: the field is the backdrop's treble envelope; spikes rise once it passes 0.35 and stay until it falls below 0.22. Their height follows a slow envelope, slower than the backdrop's envelope family on purpose: it eases toward the section's treble peak (held, let go over 0.6 s) over about 0.3 s, and settles over about 0.6 s. So the spikes change with sections, not with each hat.
-- **Stereo:** the field is stronger on the side the treble is panned to (× (1 + 0.5 × pan × side)): only the height changes.
-- **Material:** ink (the ground darkened; the back row darker still), a lavender sheen on one flank only (the left, strengthening up the spike), no pink or mauve fill and no outline along the tips, so it reads as glossy fluid, not a second spectrum line.
-- **The wax** keeps 0.1's rim: no spikes.
+**Scope:** a third value of the `sparks` option ("glints" stays the default, "soft", now "lacquer"), on the Lava lamp with any layout; on the Halo it falls back to glints. 0.1 unchanged.
 
-**Scope:** a third value of the `sparks` option ("glints" stays the default, "soft", now "rosensweig"), drawn on the open floor (either lit backdrop); on other layouts it falls back to glints. 0.1 unchanged.
+**For Claude Code:** `src/visuals/lacquer.rs` (the gloss: the held peak and its section easing), `halo.rs` (the gloss as a uniform), and `halo.wgsl`'s `lava()` (the smoother field's gradient) and `lacquer_gloss()`. Option value `sparks: "lacquer"`.
 
-**For Claude Code:** `src/visuals/rosensweig.rs` (the gate, the held peak and the slow envelope on the CPU, and a copy of the geometry for its tests), `halo.rs` (the field, the pan and an open-floor flag as uniforms), and `halo.wgsl`'s `pool()`, skipped above the pool's highest possible tip. Option value `sparks: "rosensweig"`.
+**Earlier tries' sources,** kept for the record: Cowley & Rosensweig (1967), *J. Fluid Mech.* 30(4); Gollwitzer, Rehberg & Richter (2006), [arXiv:nlin/0607059](https://arxiv.org/abs/nlin/0607059); Gollwitzer, Matthies, Richter, Rehberg & Tobiska (2006), [arXiv:nlin/0604009](https://arxiv.org/abs/nlin/0604009); Richter & Barashenkov (2005), [arXiv:nlin/0504009](https://arxiv.org/abs/nlin/0504009).
