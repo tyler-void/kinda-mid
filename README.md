@@ -130,9 +130,11 @@ The look in the demo:
   `"#F5C2E7"`).
 
 The complete configuration behind the demo, with its Catppuccin Mocha Pink
-theme, is in [`docs/sample-config/`](docs/sample-config/). To use it, copy
-`settings.json` and `themes/` into your settings folder while kinda-mid is
-closed. Its window is sized for a 3440×1440 screen: change `main_window.width`
+theme, is in [`docs/sample-config/`](docs/sample-config/), and in the `config`
+folder of the Windows zip. To use it, copy `settings.json` and `themes/` into
+your settings folder (`%APPDATA%\kinda-mid\` on Windows, `~/.config/kinda-mid/`
+on Linux) while kinda-mid is closed; `INSTALL.txt` beside them walks through it.
+Its window is 1720×1440, half of a 3440×1440 screen: change `main_window.width`
 and `height` to fit yours.
 
 Values outside the GUI's ranges are accepted; unknown keys are logged and

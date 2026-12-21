@@ -320,6 +320,8 @@ jobs:
           Copy-Item target/release/kinda-mid.exe $stage
           Copy-Item README.md, LICENSE $stage
           Copy-Item packaging/copyright, docs/licenses/iced_widget_pane_grid.md "$stage/licenses"
+          # The demo's configuration; config/INSTALL.txt says where it goes (%APPDATA%\kinda-mid).
+          Copy-Item docs/sample-config "$stage/config" -Recurse
           Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
           Get-Item "dist/$name.zip" | Format-List Name, Length
 

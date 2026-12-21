@@ -1,0 +1,34 @@
+kinda-mid sample configuration
+==============================
+
+The settings and Catppuccin Mocha Pink theme behind kinda-mid's demo: the open
+layout over the lava backdrop, the smooth spectrum, the segmented oscilloscope
+and the stereometer's field.
+
+Where it goes
+-------------
+
+Windows:  %APPDATA%\kinda-mid\
+          (C:\Users\<you>\AppData\Roaming\kinda-mid\)
+Linux:    ~/.config/kinda-mid/
+          (or $XDG_CONFIG_HOME/kinda-mid/ if that is set)
+
+How to install it
+-----------------
+
+1. Close kinda-mid; it rewrites settings.json when it exits.
+2. Copy settings.json and the themes folder into the folder above, so you have:
+
+     kinda-mid\settings.json
+     kinda-mid\themes\catppuccin-mocha-pink.json
+
+   On Windows, paste %APPDATA%\kinda-mid into Explorer's address bar to open it.
+   Back up any settings.json already there first.
+3. Start kinda-mid.
+
+The window is 1720 x 1440, half of a 3440 x 1440 screen. To fit yours, change
+"width" and "height" under "main_window" in settings.json. "decorations": true
+keeps the title bar, which a Windows window needs to be moved and closed; set
+it to false for a frameless window on Linux.
+
+To return to the defaults, delete settings.json while kinda-mid is closed.

@@ -20,9 +20,19 @@
           "trigger_source": "none",
           "channel_1": "mid",
           "channel_2": "none",
+          "bands": false,
+          "crossover_low": 200.0,
+          "crossover_high": 4000.0,
+          "bass_window": 0.08,
+          "mid_window": 0.015,
+          "band_gain": true,
+          "style": "segments",
           "persistence_time_constant": 0.0,
           "stacked": false,
-          "line_width": 1.0
+          "band_layout": "stacked",
+          "phosphor": 0.1,
+          "line_width": 1.0,
+          "keyline": true
         }
       },
       "waveform": {
@@ -71,6 +81,7 @@
           "reverse_frequency": false,
           "rotation": 0,
           "show_grid": true,
+          "keyline": true,
           "peak_label": "off",
           "display_mode": "smooth",
           "weighting_mode": "raw",
@@ -78,14 +89,16 @@
           "bar_count": 64,
           "bar_gap": 0.16,
           "smooth_points": 100,
+          "smooth_rise": 0.03,
+          "smooth_fall": 0.22,
+          "band_smoothing": true,
           "min_frequency": 20.0,
           "max_frequency": 20000.0,
           "auto_range": true,
           "auto_range_span_db": 48.0,
           "line_width": 1.5,
-          "smooth_rise": 0.03,
-          "smooth_fall": 0.22,
-          "band_smoothing": true
+          "afterglow": true,
+          "melody_thread": false
         }
       },
       "stereometer": {
@@ -101,7 +114,9 @@
           "flip": true,
           "unipolar": true,
           "correlation_meter": "single_band",
-          "correlation_meter_side": "right"
+          "correlation_meter_side": "right",
+          "field": true,
+          "takens": "short"
         }
       }
     },
@@ -122,10 +137,12 @@
   "visual_frame_rate": "display",
   "decorations": true,
   "main_window": {
-    "width": 1718,
-    "height": 1408,
-    "layout": "stacked",
-    "backdrop": "lava"
+    "width": 1720,
+    "height": 1440,
+    "layout": "open",
+    "backdrop": "lava",
+    "sparks": "soft",
+    "chroma": true
   },
   "bar": {
     "enabled": false,
