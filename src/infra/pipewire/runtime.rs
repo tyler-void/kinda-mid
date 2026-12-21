@@ -22,18 +22,17 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, atomic::Ordering, mpsc};
-use std::thread;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
 const DEFAULT_METADATA: &str = "default";
 const LINK_FACTORY: &str = "link-factory";
-const ITERATION_TIMEOUT: Duration = Duration::from_millis(20);
+// How often a session takes commands and reconciles the graph (each a tick of its loop).
+const TICK: Duration = Duration::from_millis(20);
 const SESSION_RETRY_MIN: Duration = Duration::from_millis(250);
 const SESSION_RETRY_MAX: Duration = Duration::from_secs(8);
 const RESOURCE_RETRY_MIN: Duration = Duration::from_secs(1);
 const RESOURCE_RETRY_MAX: Duration = Duration::from_secs(30);
-const MAX_LOOP_ERRORS: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Retry {
@@ -126,18 +125,20 @@ impl Backoff {
 
 pub(super) fn run(
     commands: mpsc::Receiver<Command>,
-    mut config: CaptureConfig,
+    config: CaptureConfig,
     writer: CaptureWriter,
     public: Arc<PublicState>,
     socket: Option<PathBuf>,
 ) {
     pw::init();
     let writer = Rc::new(RefCell::new(writer));
+    // Shared with each session's loop source, which must own what it holds.
+    let commands = Rc::new(commands);
+    let config = Rc::new(RefCell::new(config));
     let mut retry_delay = SESSION_RETRY_MIN;
     let mut outage = false;
     loop {
-        let Err(err) = run_session(&commands, &mut config, &writer, &public, socket.as_deref())
-        else {
+        let Err(err) = run_session(&commands, &config, &writer, &public, socket.as_deref()) else {
             break;
         };
 
@@ -156,7 +157,8 @@ pub(super) fn run(
         public.set_alive(false);
 
         let wait = take_retry_delay(&mut retry_delay, SESSION_RETRY_MAX);
-        match wait_for_retry(&commands, &mut config, wait) {
+        let retry = wait_for_retry(&commands, &mut config.borrow_mut(), wait);
+        match retry {
             Retry::Configured => retry_delay = SESSION_RETRY_MIN,
             Retry::Timeout => {}
             Retry::Stop => break,
@@ -168,10 +170,10 @@ pub(super) fn run(
 }
 
 fn run_session(
-    commands: &mpsc::Receiver<Command>,
-    config: &mut CaptureConfig,
+    commands: &Rc<mpsc::Receiver<Command>>,
+    config: &Rc<RefCell<CaptureConfig>>,
     writer: &Rc<RefCell<CaptureWriter>>,
-    public: &PublicState,
+    public: &Arc<PublicState>,
     socket: Option<&Path>,
 ) -> Result<(), DynError> {
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
@@ -231,46 +233,59 @@ fn run_session(
             .register()
     };
 
-    let mut capture = CaptureState::new(core, Rc::clone(writer), dirty);
-    let mut errors = 0u32;
+    let capture = RefCell::new(CaptureState::new(core, Rc::clone(writer), dirty));
+    let outcome: Rc<RefCell<Option<Result<(), DynError>>>> = Rc::default();
 
     info!("[pipewire] backend session starting");
-    loop {
-        let result = mainloop
-            .loop_()
-            .iterate(pw::loop_::Timeout::Finite(ITERATION_TIMEOUT));
-        if result < 0 {
-            errors += 1;
-            warn!("[pipewire] loop iteration failed (errno={})", -result);
-            if errors >= MAX_LOOP_ERRORS {
-                return Err("PipeWire server stopped responding".into());
+    // The loop runs entered for the whole session (pw_main_loop_run), and the work between
+    // events is a tick of it. PipeWire before 1.2 hands a non-RT stream's `process` to this
+    // loop with pw_loop_invoke, which runs it at once on the calling data thread whenever no
+    // thread has entered the loop. Iterating by hand left the loop between iterations, so
+    // `process` could run on PipeWire's data thread while this one reconciled, both touching
+    // the capture writer's RefCell: a data race, which CI caught as "RefCell already mutably
+    // borrowed" on PipeWire 1.0.5. Entered, the call is queued and runs on this thread.
+    let tick = {
+        let quit = mainloop.clone();
+        let outcome = Rc::clone(&outcome);
+        let (commands, config, public) =
+            (Rc::clone(commands), Rc::clone(config), Arc::clone(public));
+        mainloop.loop_().add_timer(move |_| {
+            let finish = |result: Result<(), DynError>| {
+                outcome.borrow_mut().get_or_insert(result);
+                quit.quit();
+            };
+            if let Some(message) = fatal.borrow_mut().take() {
+                return finish(Err(message.into()));
             }
-            thread::sleep(Duration::from_millis(25 << errors.min(5)));
-        } else {
-            errors = 0;
-        }
-
-        if let Some(message) = fatal.borrow_mut().take() {
-            return Err(message.into());
-        }
-
-        for command in queued(commands) {
-            match command {
-                Command::Configure(next) if *config != next => {
-                    *config = next;
-                    capture.configuration_changed();
+            for command in queued(&commands) {
+                match command {
+                    Command::Configure(next) => {
+                        let mut config = config.borrow_mut();
+                        if *config != next {
+                            *config = next;
+                            capture.borrow_mut().configuration_changed();
+                        }
+                    }
+                    Command::Shutdown => return finish(Ok(())),
                 }
-                Command::Configure(_) => {}
-                Command::Shutdown => return Ok(()),
             }
-        }
-        if !synced.get() {
-            continue;
-        }
-        public.set_alive(true);
-
-        capture.reconcile(&graph, config, public, Instant::now());
-    }
+            if !synced.get() {
+                return;
+            }
+            public.set_alive(true);
+            let now = Instant::now();
+            capture
+                .borrow_mut()
+                .reconcile(&graph, &mut config.borrow_mut(), &public, now);
+        })
+    };
+    tick.update_timer(Some(TICK), Some(TICK)).into_result()?;
+    mainloop.run();
+    // The tick holds the capture state (and its stream), so it goes before the core.
+    drop(tick);
+    outcome
+        .take()
+        .unwrap_or_else(|| Err("PipeWire loop stopped".into()))
 }
 
 struct CaptureState {

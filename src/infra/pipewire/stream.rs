@@ -22,6 +22,23 @@ const EMPTY: i32 = spa::sys::SPA_CHUNK_FLAG_EMPTY as i32;
 const NATIVE_F32: spa::param::audio::AudioFormat =
     spa::param::audio::AudioFormat(spa::sys::SPA_AUDIO_FORMAT_F32);
 
+/// Stream callbacks that ran off the thread that created their stream. They share `Rc` state
+/// with that thread, so each one is a data race; the live tests require none.
+#[cfg(test)]
+pub(super) static FOREIGN_CALLBACKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+// Counts (in tests) a stream callback running off `owner`, the thread that built the stream.
+#[inline]
+fn on_owner_thread(owner: std::thread::ThreadId) {
+    #[cfg(test)]
+    if std::thread::current().id() != owner {
+        FOREIGN_CALLBACKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(not(test))]
+    let _ = owner;
+}
+
 pub(super) fn tap_name() -> String {
     format!("kinda-mid.tap.{}", std::process::id())
 }
@@ -123,9 +140,11 @@ impl Session {
         let stream = pw::stream::StreamRc::new(tap.core.clone(), DESCRIPTION, props)?;
         let state_dirty = Rc::clone(&tap.dirty);
         let format_dirty = Rc::clone(&tap.dirty);
+        let owner = std::thread::current().id();
         let listener = stream
             .add_local_listener_with_user_data(Rc::clone(&tap.writer))
             .state_changed(move |_, writer, old, new| {
+                on_owner_thread(owner);
                 let status = match &new {
                     pw::stream::StreamState::Streaming => StreamStatus::Streaming,
                     pw::stream::StreamState::Paused => StreamStatus::Paused,
@@ -142,13 +161,17 @@ impl Session {
                 }
             })
             .param_changed(move |_, writer, id, param| {
+                on_owner_thread(owner);
                 if id != spa::param::ParamType::Format.as_raw() {
                     return;
                 }
                 format_dirty.set(true);
                 handle_format_change(writer, param);
             })
-            .process(|stream, writer| process(stream, &mut writer.borrow_mut()))
+            .process(move |stream, writer| {
+                on_owner_thread(owner);
+                process(stream, &mut writer.borrow_mut());
+            })
             .register()?;
 
         let format = format_pod(config.layout.positions())?;

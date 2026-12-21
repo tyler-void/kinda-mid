@@ -630,6 +630,7 @@ fn live_backend_recovers_after_server_restart() {
         (graph.node(&tap_name).is_none() && graph.link_count(source, target) == 2).then_some(())
     });
     drop(recovered);
+    assert_callbacks_stayed_on_the_backend_thread();
 }
 
 #[test]
@@ -816,4 +817,16 @@ fn live_capture_preserves_graph_invariants() {
     server.wait_dump("tap cleanup", |graph| {
         graph.node(&tap_name).is_none().then_some(())
     });
+    assert_callbacks_stayed_on_the_backend_thread();
+}
+
+// PipeWire before 1.2 runs a non-RT stream's `process` inline on its data thread whenever no
+// thread has entered the main loop; the backend keeps it entered so that never happens. Any
+// callback off the backend thread races the capture writer's RefCell, as CI once caught.
+fn assert_callbacks_stayed_on_the_backend_thread() {
+    let foreign = super::stream::FOREIGN_CALLBACKS.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        foreign, 0,
+        "{foreign} stream callback(s) ran off the backend thread"
+    );
 }
