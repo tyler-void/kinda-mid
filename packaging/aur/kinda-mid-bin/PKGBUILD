@@ -28,4 +28,10 @@ package() {
     install -Dm644 share/icons/hicolor/scalable/apps/kinda-mid.svg -t "${pkgdir}/usr/share/icons/hicolor/scalable/apps/"
     install -Dm644 share/licenses/kinda-mid/* -t "${pkgdir}/usr/share/licenses/${pkgname}/"
     install -Dm644 README.md share/doc/kinda-mid/copyright -t "${pkgdir}/usr/share/doc/${pkgname}/"
+    # A release tarball with beat tracking carries Dawn in lib/kinda-mid (the binary's run path);
+    # its licences come with share/licenses above.
+    if [[ -d lib/kinda-mid ]]; then
+        depends+=('libstdc++')
+        install -Dm755 lib/kinda-mid/libwebgpu_dawn.so -t "${pkgdir}/usr/lib/kinda-mid/"
+    fi
 }

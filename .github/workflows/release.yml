@@ -314,14 +314,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo build --locked --release
           if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-          $name = "kinda-mid-$env:VERSION-x86_64-pc-windows-msvc"
-          $stage = Join-Path dist $name
-          New-Item -ItemType Directory -Force -Path "$stage/licenses" | Out-Null
-          Copy-Item target/release/kinda-mid.exe $stage
-          Copy-Item README.md, LICENSE $stage
-          Copy-Item packaging/copyright, docs/licenses/iced_widget_pane_grid.md "$stage/licenses"
-          Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
-          Get-Item "dist/$name.zip" | Format-List Name, Length
+          ./packaging/windows-zip.ps1 -Version $env:VERSION
 
       - name: Upload the Windows zip
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -6,5 +6,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() -> std::process::ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--beats-check") {
+        return kinda_mid::beats_check(args.next().map(Into::into));
+    }
     kinda_mid::run()
 }

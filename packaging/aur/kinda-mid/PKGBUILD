@@ -46,4 +46,12 @@ package() {
     install -Dm644 misc/kinda-mid.svg -t "${pkgdir}/usr/share/icons/hicolor/scalable/apps/"
     install -Dm644 LICENSE docs/licenses/iced_widget_pane_grid.md -t "${pkgdir}/usr/share/licenses/${pkgname}/"
     install -Dm644 README.md packaging/copyright -t "${pkgdir}/usr/share/doc/${pkgname}/"
+    # Beat tracking (Cargo feature `beats`, not in release builds yet): the binary then needs
+    # Dawn in /usr/lib/kinda-mid (its run path) and libstdc++, and ships their licences.
+    if [[ -e target/release/libwebgpu_dawn.so ]]; then
+        depends+=('libstdc++')
+        install -Dm755 target/release/libwebgpu_dawn.so -t "${pkgdir}/usr/lib/kinda-mid/"
+        install -Dm644 docs/licenses/beats/{onnxruntime-LICENSE.txt,onnxruntime-ThirdPartyNotices.txt,dawn-LICENSE.txt} \
+            -t "${pkgdir}/usr/share/licenses/${pkgname}/"
+    fi
 }
