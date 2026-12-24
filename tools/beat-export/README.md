@@ -209,6 +209,39 @@ driver (`VK_DRIVER_FILES`), so the device named is the one that worked. Accuracy
 **Chosen (2026-12-21):** WebGPU through ort's `webgpu` feature (pyke's 1.31 build), a 256-frame
 window, hop 8 by default; CUDA not now; the CPU an opt-in fallback only.
 
+**Note added after Stage B step 1:** the 3060's paced figures above (hop 4 and hop 8, 15 ms or
+so a pass) most likely ran with the GPU kept awake by something else at the time. Paced at hop 8,
+an idle 3060 drops between passes to power states P5/P8 (median clock about 520 MHz), and a pass
+then takes about 42 ms: re-measured under identical conditions, the plugin EP took 42.3 ms and
+pyke's 1.31 build 44.4 ms. This is an inference; Stage A's GPU state cannot be replayed. The
+back-to-back figures are unaffected.
+
+## Stage B step 1 (2026-12-21): pyke's ONNX Runtime 1.31 WebGPU build matches
+
+The harness: `ort` 2.0.0-rc.15 with `features = ["webgpu"]`, using pyke's downloaded build (no
+build of our own), window 256, one frame per pass for the accuracy streams; the same three 30 s
+excerpts and the fixture as Stage A. It lived in a scratch crate and is not committed.
+
+| | back to back, median / p90 | paced hop 4 (80 ms): median / p90, CPU, late | paced hop 8 (160 ms): median / p90, CPU, late | vs pyke's CPU EP: max abs logit diff, beats / downbeats F |
+|---|---|---|---|---|
+| CPU EP, 4 threads | 43.8 / 50.9 ms | | | reference; matches Stage A's 1.32 CPU EP within 1.9e-5, F 1.0 / 1.0 |
+| RTX 3060, WebGPU | 12.1 / 12.9 | 20.5 / 41.5, 1.5%, 0 of 750 | 42.1 / 49.3, 1.1%, 0 of 375 | <= 2.8e-5, 1.0 / 1.0 on the 3 excerpts and the fixture |
+| UHD iGPU, WebGPU | 101.1 / 115.8 | 57.7 / 63.8, 1.3%, 57 of 750 late | 78.0 / 104.1, 0.7%, 0 of 375 | <= 4.3e-5, 1.0 / 1.0 on all 4 |
+
+- **Parity: yes.** The same beats and downbeats as the CPU EP, and as Stage A, on every input and
+  both GPUs. The fixture gives 14 beats and 5 downbeats on all three paths.
+- **Timing:** the default (256 frames, hop 8) is live on both GPUs, 0 late passes, about 1% CPU.
+  The UHD now copes at hop 4 most of the time (57 of 750 late, against all late with the plugin
+  EP), though it is slower back to back (101 against 68 ms).
+- **For the beat clock (step 2):** in steady use the 3060 sits clocked down, so a pass takes
+  about 42 ms, not 12; plan for 40-50 ms of model latency (80-100 ms on the iGPU).
+
+**Packaging, verified on the Linux build:**
+- pyke's Linux WebGPU build is `libonnxruntime.a` (136 MB, linked into the binary statically) plus
+  `libwebgpu_dawn.so` (12 MB), a shared library loaded at run time.
+- `libwebgpu_dawn.so` has to ship with the binary and be found through an rpath; without one the
+  binary does not find it.
+
 ## The fixture (`fixture/`, committed)
 
 512 frames (10.24 s) of kinda-mid's README demo track from 25 s (the gap and the drop), an original
