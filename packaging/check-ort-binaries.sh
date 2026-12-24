@@ -18,7 +18,9 @@ if [ ! -d "${cache}/${target}" ]; then
 fi
 
 expected="$(grep -v '^#' "$list" | awk -v t="${target}/" 'index($2, t) == 1' | sort -k2)"
-actual="$(cd "$cache" && find "$target" -type f -print0 | sort -z | xargs -0 sha256sum | sort -k2)"
+# Git Bash's sha256sum (Windows) marks binary mode with "<hash> *<path>"; the list uses two spaces.
+actual="$(cd "$cache" && find "$target" -type f -print0 | sort -z | xargs -0 sha256sum \
+    | sed -E 's/^([0-9a-f]{64}) [ *]/\1  /' | sort -k2)"
 
 if [ -z "$expected" ]; then
     echo "No hashes are pinned for ${target} in ${list}. Found:" >&2
