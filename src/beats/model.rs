@@ -29,6 +29,36 @@ const EMPTY: usize = 3;
 /// Frames of audio in the window.
 pub(super) const REAL: usize = WINDOW - EMPTY;
 
+/// The self-check: five seconds of the parity fixture's log-mel, and what the model makes of it on
+/// the CPU, beat logits then downbeat (tools/beat-export/fixture_live.py).
+const CHECK_INPUT: &[u8] = include_bytes!("../../tools/beat-export/fixture/logmel_512x128.f32");
+const CHECK_LOGITS: &[u8] = include_bytes!("../../tools/beat-export/fixture/selfcheck_256.f32");
+/// How far a GPU may be off (logits). Good ones are within 1e-4; a beat needs a logit of 1.
+const CHECK_TOLERANCE: f32 = 0.05;
+
+fn floats(bytes: &[u8]) -> impl Iterator<Item = f32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| f32::from_le_bytes(b))
+}
+
+/// The furthest `found` is from `expected`; infinite if they do not line up or are not numbers.
+fn furthest(found: &[f32], expected: impl Iterator<Item = f32>) -> f32 {
+    let (mut count, mut worst) = (0, 0.0f32);
+    for (a, b) in found.iter().zip(expected) {
+        let off = (a - b).abs();
+        worst = worst.max(if off.is_nan() { f32::INFINITY } else { off });
+        count += 1;
+    }
+    if count == 2 * REAL {
+        worst
+    } else {
+        f32::INFINITY
+    }
+}
+
 fn sha256(bytes: &[u8]) -> String {
     Hash::hash(bytes)
         .iter()
@@ -126,9 +156,8 @@ fn session(bytes: &[u8]) -> Result<Session, String> {
         .map_err(|error| format!("WebGPU session: {error}"))
 }
 
-/// Loads ONNX Runtime and builds an environment; given a model, also opens a session on the
-/// WebGPU execution provider, failing rather than falling back to the CPU. Returns what it
-/// found, for `kinda-mid --beats-check [MODEL]`.
+/// Loads ONNX Runtime and builds an environment; given the model, also opens a session on the
+/// WebGPU execution provider and runs the self-check on it. Returns what it found, for `kinda-mid --beats-check [MODEL]`.
 pub fn check(model: Option<&Path>) -> Result<String, String> {
     let info = ort::info();
     let Some(model) = model else {
@@ -138,12 +167,8 @@ pub fn check(model: Option<&Path>) -> Result<String, String> {
         };
     };
     let bytes = std::fs::read(model).map_err(|error| format!("{}: {error}", model.display()))?;
-    let session = session(&bytes).map_err(|error| format!("{info}: {error}"))?;
-    Ok(format!(
-        "{info}: WebGPU session with {} inputs and {} outputs",
-        session.inputs().len(),
-        session.outputs().len()
-    ))
+    Model::new(&bytes).map_err(|error| format!("{info}: {error}"))?;
+    Ok(format!("{info}: WebGPU session passes the self-check"))
 }
 
 pub(super) struct Model {
@@ -158,9 +183,31 @@ impl Model {
             session: session(bytes)?,
             window: vec![0.0; WINDOW * MELS],
         };
-        // The first pass compiles the shaders; better now than on the first beat.
-        model.run(&[[0.0; MELS]], |_, _| {})?;
+        // It also compiles the shaders, better now than on the first beat.
+        model.check()?;
+        model.window.fill(0.0);
         Ok(model)
+    }
+
+    /// Whether this GPU and driver compute the model right: one that does not would put lights
+    /// on beats that are not there.
+    fn check(&mut self) -> Result<(), String> {
+        let input: Vec<f32> = floats(CHECK_INPUT).take(REAL * MELS).collect();
+        let (frames, _) = input.as_chunks::<MELS>();
+        let (mut beats, mut downbeats) = (Vec::new(), Vec::new());
+        self.run(frames, |beat, downbeat| {
+            beats.push(beat);
+            downbeats.push(downbeat);
+        })?;
+        beats.append(&mut downbeats);
+        let off = furthest(&beats, floats(CHECK_LOGITS));
+        tracing::info!("[beats] self-check: within {off:.1e} of the reference");
+        if off > CHECK_TOLERANCE {
+            return Err(format!(
+                "this GPU computes the model wrongly (off by {off:.2} on a known clip)"
+            ));
+        }
+        Ok(())
     }
 
     /// Slides `frames` (at most `REAL`) into the window without looking.
@@ -194,5 +241,28 @@ impl Model {
             logits(beat, downbeat);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_self_check_catches_wrong_logits() {
+        let good: Vec<f32> = floats(CHECK_LOGITS).collect();
+        assert_eq!(good.len(), 2 * REAL);
+        assert!(floats(CHECK_INPUT).count() >= REAL * MELS);
+        assert_eq!(furthest(&good, floats(CHECK_LOGITS)), 0.0);
+        for (at, wrong) in [(0, good[0] + 1.0), (300, f32::NAN), (505, f32::INFINITY)] {
+            let mut bad = good.clone();
+            bad[at] = wrong;
+            assert!(
+                furthest(&bad, floats(CHECK_LOGITS)) > CHECK_TOLERANCE,
+                "{at}"
+            );
+        }
+        assert!(furthest(&good[1..], floats(CHECK_LOGITS)) > CHECK_TOLERANCE);
+        assert!(furthest(&vec![0.0; 2 * REAL], floats(CHECK_LOGITS)) > CHECK_TOLERANCE);
     }
 }

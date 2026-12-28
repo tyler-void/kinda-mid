@@ -178,7 +178,6 @@ fn listen(audio: &Receiver<Message>, events: &Sender<Event>) -> Result<(), Strin
                 Ok(())
             },
             |beat| {
-                tracing::debug!("[beats] {beat:?}");
                 events.send(Event::Beat(beat)).ok();
             },
         )?;
@@ -348,7 +347,15 @@ impl Beats {
         for event in worker.events.try_iter() {
             match event {
                 Event::Status(status) => self.status = status,
-                Event::Beat(beat) => self.clock.observe(beat),
+                Event::Beat(beat) => {
+                    let predicted = self.clock.at(beat.time);
+                    self.clock.observe(beat);
+                    tracing::debug!(
+                        "[beats] heard {:.3}, {:?} BPM, predicted {predicted:?}",
+                        beat.time,
+                        self.clock.bpm(),
+                    );
+                }
             }
         }
         self.clock.at(self.seconds(now) - self.offset)

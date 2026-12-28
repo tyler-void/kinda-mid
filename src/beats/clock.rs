@@ -32,9 +32,10 @@ const METERS: [i64; 2] = [3, 4];
 const VOTE_HALF_LIFE: f32 = 16.0;
 /// A new bar takes over only with this many times the old one's votes.
 const BAR_MARGIN: f32 = 1.25;
-/// The least votes, and the least share of all votes, for a bar to be believed.
+/// The least votes, and the least share of all votes, for a bar to be believed. Two beats of a
+/// bar sharing the votes evenly (a two-beat pattern) still make one; three do not.
 const BAR_VOTES: f32 = 1.5;
-const BAR_SHARE: f32 = 0.5;
+const BAR_SHARE: f32 = 0.4;
 
 /// A beat the model found.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,8 +105,7 @@ impl BeatClock {
         })
     }
 
-    #[cfg(test)]
-    fn bpm(&self) -> Option<f64> {
+    pub(super) fn bpm(&self) -> Option<f64> {
         self.grid.map(|grid| 60.0 / grid.period)
     }
 
@@ -322,6 +322,10 @@ mod tests {
         assert!(found.iter().all(|i| i % 4 == 3), "{found:?}");
         let waltz = bars(30, |i| i % 3 == 1);
         assert!(waltz.len() >= 7 && waltz.iter().all(|i| i % 3 == 1));
+        // Every second beat marked: one of them is kept, without wavering.
+        let two = bars(60, |i| i % 2 == 0);
+        assert!(two.len() >= 12, "{two:?}");
+        assert!(two.windows(2).all(|pair| pair[1] - pair[0] == 4), "{two:?}");
         assert!(bars(30, |_| false).is_empty());
         assert!(bars(30, |_| true).is_empty(), "no beat stands out");
     }
