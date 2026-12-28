@@ -47,6 +47,7 @@ jobs:
             curl \
             gh \
             git \
+            libarchive-tools \
             libclang-dev \
             libpipewire-0.3-dev \
             libwayland-dev \
@@ -217,10 +218,10 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
 
       - name: Lint
-        run: cargo clippy --workspace --locked --all-targets
+        run: cargo clippy --workspace --locked --all-targets --features beats
 
       - name: Test
-        run: cargo test --workspace --locked --all-targets
+        run: cargo test --workspace --locked --all-targets --features beats
 
       - name: Set up Go
         uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
@@ -235,8 +236,10 @@ jobs:
           go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}"
           export PATH="${HOME}/go/bin:${PATH}"
 
-          cargo build --locked --release
-          make -C packaging all \
+          # With beat tracking; ort-sys fetches pyke's ONNX Runtime, checked file by file.
+          cargo build --locked --release --features beats
+          packaging/check-ort-binaries.sh x86_64-unknown-linux-gnu
+          make -C packaging all verify \
             RELEASE="${{ steps.release.outputs.package_release }}" \
             MAX_GLIBC_VERSION="${RELEASE_GLIBC_VERSION}"
 
@@ -303,18 +306,21 @@ jobs:
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
 
       - name: Lint
-        run: cargo clippy --workspace --locked --all-targets
+        run: cargo clippy --workspace --locked --all-targets --features beats
 
       - name: Test
-        run: cargo test --workspace --locked --all-targets
+        run: cargo test --workspace --locked --all-targets --features beats
 
       - name: Build and package the Windows zip
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo build --locked --release
+          cargo build --locked --release --features beats
           if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+          bash packaging/check-ort-binaries.sh x86_64-pc-windows-msvc "$env:LOCALAPPDATA/ort.pyke.io/dfbin"
+          if ($LASTEXITCODE -ne 0) { throw "ONNX Runtime files do not match their hashes" }
           ./packaging/windows-zip.ps1 -Version $env:VERSION
+          if (-not (Test-Path "dist/kinda-mid-$env:VERSION-x86_64-pc-windows-msvc/webgpu_dawn.dll")) { throw "the zip has no beat tracking" }
 
       - name: Upload the Windows zip
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

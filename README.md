@@ -32,6 +32,11 @@ open it is, through springs and smoothed envelopes, so it stays calm to look at.
 Each band has its own automatic gain, so it moves the same in a quiet song and a
 loud one.
 
+**On the beat.** With Beats on (off by default), the wax or the lights stop following
+the bass level and swell on the song's beats, biggest on the first beat of each bar. A
+small neural network listens on your GPU, and a clock predicts the next beats, so the
+swell lands with the hit instead of after it.
+
 ## The meters
 
 - **Smooth spectrum** modelled on Easy Effects 8.3.3: log-spaced power bands
@@ -51,6 +56,9 @@ configuration looks the same until you change it.
 
 ## Installation
 
+Packages for Linux (`.deb`, `.rpm`, `.tar.xz`) and a zip for Windows are on the
+[releases page](https://github.com/tyler-void/kinda-mid/releases/latest).
+
 You need a Linux desktop on Wayland or X11, PipeWire 0.3.77 or newer, and a
 Vulkan (recommended) or OpenGL/EGL driver. Bar mode also needs a Wayland
 compositor with `zwlr_layer_shell_v1`.
@@ -62,7 +70,7 @@ headers:
 ```bash
 git clone https://github.com/tyler-void/kinda-mid
 cd kinda-mid
-cargo build --release
+cargo build --release      # add --features beats for beat tracking, as the releases have
 ./target/release/kinda-mid
 ```
 
@@ -112,6 +120,13 @@ The look in the demo:
 ```
 
 - `main_window.backdrop`: `plain`, `halo` or `lava`.
+- `main_window.beats` (off by default): a `halo` or `lava` backdrop swells on the
+  beats. The first time, kinda-mid downloads the model (9 MB) from this repository's
+  releases, checks it, and keeps it in your data folder; nothing you play leaves your
+  computer. It needs a GPU with Vulkan (Linux) or Direct3D 12 (Windows); if yours
+  computes the model wrongly, Beats stays off and the settings say so.
+- `main_window.beat_offset_ms` (0): raise it if the swell comes before you hear the
+  beat, as with Bluetooth; lower it if it comes after.
 - `smooth_rise` / `smooth_fall`: how fast a band rises and falls, in seconds
   (0 follows every frame, as Easy Effects does); 0.22 falls about 20 dB/s.
 - `band_smoothing`: spreads each band over one critical band of hearing.
@@ -217,8 +232,15 @@ OpenMeters' own credits, which kinda-mid inherits:
   Reassignment](https://arxiv.org/pdf/0903.3080)", arXiv:0903.3080,
   March 2009.
 
+- B. Juhász, G. Widmer and J. Schlüter, "[Beat This! Live - Online Beat and
+  Downbeat Tracking by Predicting the Future](https://arxiv.org/abs/2611.34277)",
+  ISMIR 2026: the beat model (Live Zero), its code and weights MIT ([CPJKU/beat_this_live](https://github.com/CPJKU/beat_this_live)).
+
 ### Libraries
 
+- **ONNX Runtime** (<https://github.com/microsoft/onnxruntime>) and **Dawn**
+  (<https://dawn.googlesource.com/dawn>), through **ort**
+  (<https://github.com/pykeio/ort>), for beat tracking
 - **iced_exwlshell** and related crates
   (<https://github.com/waycrate/exwlshelleventloop>)
   - Special thanks to Decodetalkers for reviewing and merging my

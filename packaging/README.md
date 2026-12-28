@@ -99,8 +99,9 @@ kinda-mid-<version>-x86_64-linux-gnu/
 
 Beat tracking runs a small model on ONNX Runtime's WebGPU execution provider, from pyke's
 prebuilt ONNX Runtime 1.31 that ort-sys downloads at build time. It roughly triples the
-download, so it is a Cargo feature, off by default, and **release builds do not enable it yet**
-(see `tools/beat-export/README.md`). The model itself (9 MB) is in no package: the app downloads it
+download, so it is a Cargo feature, off in a plain `cargo build`; **release builds enable it, from
+0.3.0** (measurements: `tools/beat-export/README.md`). The AUR recipes that build from source do
+not: ort-sys would download during `build()`. The model itself (9 MB) is in no package: the app downloads it
 the first time Beats is turned on, checks its sha256, and keeps it in the user's data folder.
 
 | Release profile | without `beats` | with `beats` |
