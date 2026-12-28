@@ -84,6 +84,136 @@ jobs:
           cargo test --workspace --locked infra::pipewire::live_tests -- \
             --ignored --nocapture --test-threads=1
 
+  beats-linux:
+    # Beat tracking (Cargo feature `beats`), as a release would build and package it: pyke's
+    # prebuilt ONNX Runtime is cached, and checked against packaging/ort-binaries.sha256 whether
+    # ort-sys downloaded it (and checked the archive) or the cache restored it (unchecked); then
+    # the packaged binary has to find Dawn through its run path.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.100"
+          components: clippy
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libclang-dev \
+            libpipewire-0.3-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxext-dev \
+            libxfixes-dev \
+            libxrandr-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxinerama-dev \
+            libxkbcommon-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libvulkan-dev \
+            pipewire \
+            pipewire-bin \
+            pkg-config \
+            wireplumber
+          sudo rm -rf /var/lib/apt/lists/*
+
+      - name: Cache pyke's ONNX Runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ort.pyke.io/dfbin/x86_64-unknown-linux-gnu
+          key: ort-linux-${{ hashFiles('packaging/ort-binaries.sha256') }}
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
+        with:
+          key: beats
+
+      - name: Lint
+        run: cargo clippy --workspace --locked --all-targets --features beats
+
+      - name: Build the release
+        run: cargo build --locked --release --features beats
+
+      - name: Check pyke's ONNX Runtime files
+        run: packaging/check-ort-binaries.sh x86_64-unknown-linux-gnu
+
+      - name: Package and check the packaged binary
+        run: |
+          set -euo pipefail
+          make -C packaging tarball
+          tarball="$(ls dist/kinda-mid-*-x86_64-linux-gnu.tar.xz)"
+          tar -tJf "$tarball" | grep -E 'lib/kinda-mid/libwebgpu_dawn.so$|share/licenses/kinda-mid/onnxruntime-LICENSE.txt$'
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xJf "$tarball" -C "$RUNNER_TEMP/unpacked"
+          # No GPU here: building ONNX Runtime's environment proves the binary started, so the
+          # loader found libwebgpu_dawn.so in lib/kinda-mid.
+          "$RUNNER_TEMP"/unpacked/kinda-mid-*/bin/kinda-mid --beats-check
+
+  beats-windows:
+    # The Windows side of beats-linux: the zip the release would make, with Dawn's and the
+    # shader compiler's DLLs beside the exe. pyke's Windows archive is about 1 GB unpacked.
+    runs-on: windows-2025
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.100"
+
+      - name: Cache pyke's ONNX Runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\ort.pyke.io\dfbin\x86_64-pc-windows-msvc
+          key: ort-windows-${{ hashFiles('packaging/ort-binaries.sha256') }}
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
+        with:
+          key: beats
+
+      - name: Build the release
+        run: cargo build --locked --release --features beats
+
+      - name: Check pyke's ONNX Runtime files
+        shell: bash
+        run: packaging/check-ort-binaries.sh x86_64-pc-windows-msvc "$LOCALAPPDATA/ort.pyke.io/dfbin"
+
+      - name: Package and check the packaged exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = ./packaging/windows-zip.ps1 -Version ci | Select-Object -Last 1
+          $unpacked = Join-Path $env:RUNNER_TEMP unpacked
+          Expand-Archive $zip -DestinationPath $unpacked
+          $exe = Get-ChildItem $unpacked -Recurse -Filter kinda-mid.exe | Select-Object -First 1
+          foreach ($dll in 'webgpu_dawn.dll', 'dxcompiler.dll') {
+            if (-not (Test-Path (Join-Path $exe.DirectoryName $dll))) { throw "$dll is not beside the exe" }
+          }
+          # A release exe is a GUI app, so wait for it and read its exit code. No GPU here:
+          # building ONNX Runtime's environment proves the exe started, so its DLLs loaded.
+          $run = Start-Process $exe.FullName -ArgumentList '--beats-check' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "kinda-mid.exe --beats-check exited $($run.ExitCode)" }
+          "kinda-mid.exe --beats-check: exit 0"
+
   windows:
     # The Windows build (WASAPI loopback, Direct3D 12): it shares the code but none of the
     # Linux-only parts, so only CI compiles and tests it before a release.

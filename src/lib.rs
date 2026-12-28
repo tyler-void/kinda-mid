@@ -4,6 +4,8 @@
 
 //! kinda-mid as a library, so tools in this repository can build on it; `run` starts the app.
 
+#[cfg(feature = "beats")]
+mod beats;
 mod domain;
 mod dsp;
 mod infra;
@@ -23,6 +25,31 @@ use std::{cell::RefCell, process::ExitCode, rc::Rc};
 use tracing::{error, info};
 use tracing_subscriber::{EnvFilter, fmt};
 use ui::UiConfig;
+
+/// `kinda-mid --beats-check [MODEL]`: whether this binary finds ONNX Runtime and Dawn, and, given
+/// a model, opens a WebGPU session on it. Prints what it found; exits 0 if it all worked, 1 if
+/// not, 2 in a build without beat tracking. Packaging checks run it on the packaged binary.
+pub fn beats_check(model: Option<std::path::PathBuf>) -> ExitCode {
+    #[cfg(feature = "beats")]
+    {
+        match beats::check(model.as_deref()) {
+            Ok(found) => {
+                println!("beats: {found}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("beats: {error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(feature = "beats"))]
+    {
+        let _ = model;
+        eprintln!("beats: this build has no beat tracking (Cargo feature `beats`)");
+        ExitCode::from(2)
+    }
+}
 
 /// Starts kinda-mid: capture, settings and the window, until the window closes.
 pub fn run() -> ExitCode {

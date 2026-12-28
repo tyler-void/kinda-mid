@@ -94,3 +94,49 @@ kinda-mid-<version>-x86_64-linux-gnu/
   LICENSE
   README.md
 ```
+
+## Beat tracking (Cargo feature `beats`)
+
+Beat tracking runs a small model on ONNX Runtime's WebGPU execution provider, from pyke's
+prebuilt ONNX Runtime 1.31 that ort-sys downloads at build time. It roughly triples the
+download, so it is a Cargo feature, off by default, and **release builds do not enable it yet**
+(nothing uses it before Stage B step 2; see `tools/beat-export/README.md`).
+
+| Release profile | without `beats` | with `beats` |
+|---|---|---|
+| Linux binary | 15.1 MB | 45.5 MB, plus `libwebgpu_dawn.so` 12.4 MB |
+| Linux `.tar.xz` (xz -9) | 4.4 MB | 14.3 MB |
+| Windows exe | 11.1 MB | 32.0 MB, plus `webgpu_dawn.dll` 6.5 MB and `dxcompiler.dll` 16.8 MB |
+| Windows zip | 4.8 MB | 23.0 MB |
+
+ONNX Runtime is linked statically. Dawn (WebGPU) is a shared library and has to ship with the
+binary, or the binary does not start:
+
+- **Linux:** `build.rs` gives the binary the run path `$ORIGIN/../lib/kinda-mid` (and `$ORIGIN`,
+  for `cargo run`). The Makefile notices a binary that needs `libwebgpu_dawn.so` and ships it in
+  `lib/kinda-mid/` (tarball) or `/usr/lib/kinda-mid/` (deb, rpm), adds `libstdc++ >= 13.2`
+  (`GLIBCXX_3.4.32`) to the deb and rpm dependencies through a generated config
+  (`nfpm.yaml` plus `nfpm-beats.yaml`), and counts Dawn in the glibc floor (it needs 2.38). The
+  AUR packages install it in `/usr/lib/kinda-mid/` when the build has it.
+- **Windows:** `windows-zip.ps1` puts `webgpu_dawn.dll` and `dxcompiler.dll` beside the exe.
+  `DirectML.dll` comes from Windows itself.
+- **Licences:** pyke's archives carry none, so `docs/licenses/beats/` has ONNX Runtime's,
+  Dawn's and the DirectX Shader Compiler's at the exact versions, and every package carrying
+  beat tracking ships them (`docs/licenses/beats/README.md`).
+
+`kinda-mid --beats-check [MODEL]` checks a built or packaged binary: it prints ONNX Runtime's
+build info and, given a model, opens a WebGPU session (exit 0 if it worked, 1 if not, 2 in a
+build without beat tracking).
+
+**Downloaded binaries.** ort-sys checks pyke's archive against the sha256 it pins, but only when
+it downloads; a cache it finds already unpacked (`~/.cache/ort.pyke.io/dfbin/<target>/<archive
+sha256>`, Windows `%LOCALAPPDATA%\ort.pyke.io\...`) it uses unchecked. CI caches that directory,
+so `check-ort-binaries.sh TARGET` checks every unpacked file against `ort-binaries.sha256` after
+each build. CI's `beats-linux` and `beats-windows` jobs build the release with `beats`, check
+the files, package it as a release would, and run `--beats-check` on the packaged binary.
+
+```bash
+cargo build --locked --release --features beats    # from the repo root
+packaging/check-ort-binaries.sh x86_64-unknown-linux-gnu
+make -C packaging all                              # ships Dawn because the binary needs it
+```

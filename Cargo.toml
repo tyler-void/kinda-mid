@@ -13,6 +13,18 @@ readme = "README.md"
 unsafe_code = "forbid"
 
 [dependencies]
+# Beat tracking (Cargo feature `beats`, off by default): ONNX Runtime through pyke's prebuilt
+# 1.31 WebGPU build, downloaded by ort-sys's build script and checked against the hash it pins.
+# It roughly triples the download (Linux 4.4 -> 14.3 MB, Windows zip 4.8 -> 23.0 MB), hence a
+# feature; tools/beat-export/README.md has the measurements.
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = [
+    "std",
+    "webgpu",
+    "download-binaries",
+    "tls-rustls",
+    "copy-dylibs",
+    "api-31",
+] }
 rtrb = "0.4.1"
 serde_json = "1.0.157"
 async-channel = "2.5"
@@ -79,3 +91,8 @@ lto = "off"
 codegen-units = 8
 strip = "none"
 debug = "full"
+
+[features]
+# Beat tracking: links ONNX Runtime statically and Dawn (WebGPU) as a shared library that ships
+# beside the binary (packaging/README.md, "Beat tracking").
+beats = ["dep:ort"]

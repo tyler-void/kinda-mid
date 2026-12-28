@@ -1,0 +1,23 @@
+# Appended to nfpm.yaml by the Makefile when the release binary carries beat tracking (it needs
+# libwebgpu_dawn.so): Dawn in kinda-mid's own library directory, where the binary's run path
+# ($ORIGIN/../lib/kinda-mid) finds it, and the licences of what beat tracking brings in.
+
+  - src: ../target/release/libwebgpu_dawn.so
+    dst: /usr/lib/kinda-mid/libwebgpu_dawn.so
+    file_info:
+      mode: 0755
+
+  - src: ../docs/licenses/beats/onnxruntime-LICENSE.txt
+    dst: /usr/share/licenses/kinda-mid/onnxruntime-LICENSE.txt
+    file_info:
+      mode: 0644
+
+  - src: ../docs/licenses/beats/onnxruntime-ThirdPartyNotices.txt
+    dst: /usr/share/licenses/kinda-mid/onnxruntime-ThirdPartyNotices.txt
+    file_info:
+      mode: 0644
+
+  - src: ../docs/licenses/beats/dawn-LICENSE.txt
+    dst: /usr/share/licenses/kinda-mid/dawn-LICENSE.txt
+    file_info:
+      mode: 0644
