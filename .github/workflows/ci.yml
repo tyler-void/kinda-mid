@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+    # Every branch, and release tags; not data tags such as beats-model-1.
+    branches: ['**']
+    tags: ['v*']
     paths-ignore:
       - '**.md'
       - 'LICENSE*'
@@ -158,7 +161,11 @@ jobs:
       - name: Package and check the packaged binary
         run: |
           set -euo pipefail
-          make -C packaging tarball
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+          GOBIN="$RUNNER_TEMP/bin" go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.46.3"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          make -C packaging all verify
           tarball="$(ls dist/kinda-mid-*-x86_64-linux-gnu.tar.xz)"
           tar -tJf "$tarball" | grep -E 'lib/kinda-mid/libwebgpu_dawn.so$|share/licenses/kinda-mid/onnxruntime-LICENSE.txt$'
           mkdir -p "$RUNNER_TEMP/unpacked"
@@ -210,8 +217,9 @@ jobs:
           $unpacked = Join-Path $env:RUNNER_TEMP unpacked
           Expand-Archive $zip -DestinationPath $unpacked
           $exe = Get-ChildItem $unpacked -Recurse -Filter kinda-mid.exe | Select-Object -First 1
-          foreach ($dll in 'webgpu_dawn.dll', 'dxcompiler.dll') {
-            if (-not (Test-Path (Join-Path $exe.DirectoryName $dll))) { throw "$dll is not beside the exe" }
+          foreach ($file in 'webgpu_dawn.dll', 'dxcompiler.dll', 'licenses/beat_this_live-LICENSE.txt') {
+            $item = Get-Item (Join-Path $exe.DirectoryName $file)
+            if ($item.LinkType -or $item.Length -eq 0) { throw "$file is not a real file" }
           }
           # A release exe is a GUI app, so wait for it and read its exit code. No GPU here:
           # building ONNX Runtime's environment proves the exe started, so its DLLs loaded.

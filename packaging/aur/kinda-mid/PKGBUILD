@@ -51,7 +51,7 @@ package() {
     if [[ -e target/release/libwebgpu_dawn.so ]]; then
         depends+=('libstdc++')
         install -Dm755 target/release/libwebgpu_dawn.so -t "${pkgdir}/usr/lib/kinda-mid/"
-        install -Dm644 docs/licenses/beats/{onnxruntime-LICENSE.txt,onnxruntime-ThirdPartyNotices.txt,dawn-LICENSE.txt} \
+        install -Dm644 docs/licenses/beats/{beat_this_live-LICENSE.txt,onnxruntime-LICENSE.txt,onnxruntime-ThirdPartyNotices.txt,dawn-LICENSE.txt} \
             -t "${pkgdir}/usr/share/licenses/${pkgname}/"
     fi
 }
