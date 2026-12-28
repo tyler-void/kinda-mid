@@ -2,10 +2,16 @@
 # libwebgpu_dawn.so): Dawn in kinda-mid's own library directory, where the binary's run path
 # ($ORIGIN/../lib/kinda-mid) finds it, and the licences of what beat tracking brings in.
 
-  - src: ../target/release/libwebgpu_dawn.so
+  # A copy the Makefile makes: the one in target/release is a link into ort-sys's cache.
+  - src: ../dist/beats/libwebgpu_dawn.so
     dst: /usr/lib/kinda-mid/libwebgpu_dawn.so
     file_info:
       mode: 0755
+
+  - src: ../docs/licenses/beats/beat_this_live-LICENSE.txt
+    dst: /usr/share/licenses/kinda-mid/beat_this_live-LICENSE.txt
+    file_info:
+      mode: 0644
 
   - src: ../docs/licenses/beats/onnxruntime-LICENSE.txt
     dst: /usr/share/licenses/kinda-mid/onnxruntime-LICENSE.txt

@@ -18,6 +18,8 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 const URL: &str =
     "https://github.com/tyler-void/kinda-mid/releases/download/beats-model-1/live_zero_256.onnx";
 const FILE: &str = "live_zero_256.onnx";
+const LICENSE: &str = include_str!("../../docs/licenses/beats/beat_this_live-LICENSE.txt");
+const LICENSE_FILE: &str = "beat_this_live-LICENSE.txt";
 const SHA256: &str = "898a6fdc5bfbadbd67dfd148f16c748b72ef6df318814956c6842fecdb5b09f9";
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
@@ -88,6 +90,7 @@ pub(super) fn fetch(downloading: impl FnOnce()) -> Result<Vec<u8>, String> {
     let path = path().ok_or("no data folder to keep the model in")?;
     if let Ok(bytes) = std::fs::read(&path) {
         if sha256(&bytes) == SHA256 {
+            keep_license(&path);
             return Ok(bytes);
         }
         tracing::warn!("[beats] {} is not the expected model", path.display());
@@ -104,8 +107,21 @@ pub(super) fn fetch(downloading: impl FnOnce()) -> Result<Vec<u8>, String> {
     if let Err(error) = save(&path, &bytes) {
         // It still works for this run.
         tracing::warn!("[beats] could not keep {}: {error}", path.display());
+    } else {
+        keep_license(&path);
     }
     Ok(bytes)
+}
+
+/// MIT asks for its notice wherever the model is copied: here, beside it.
+fn keep_license(model: &Path) {
+    let path = model.with_file_name(LICENSE_FILE);
+    if std::fs::read(&path).is_ok_and(|kept| kept == LICENSE.as_bytes()) {
+        return;
+    }
+    if let Err(error) = save(&path, LICENSE.as_bytes()) {
+        tracing::warn!("[beats] could not write {}: {error}", path.display());
+    }
 }
 
 fn download() -> Result<Vec<u8>, ureq::Error> {
@@ -247,6 +263,19 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_license_is_kept_beside_the_model() {
+        assert!(LICENSE.contains("JKU Linz") && LICENSE.contains("MIT License"));
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("models").join(FILE);
+        let kept = dir.path().join("models").join(LICENSE_FILE);
+        keep_license(&model);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), LICENSE);
+        std::fs::write(&kept, "cut short").unwrap();
+        keep_license(&model);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), LICENSE);
+    }
 
     #[test]
     fn the_self_check_catches_wrong_logits() {

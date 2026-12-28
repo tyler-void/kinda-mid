@@ -99,8 +99,9 @@ kinda-mid-<version>-x86_64-linux-gnu/
 
 Beat tracking runs a small model on ONNX Runtime's WebGPU execution provider, from pyke's
 prebuilt ONNX Runtime 1.31 that ort-sys downloads at build time. It roughly triples the
-download, so it is a Cargo feature, off by default, and **release builds do not enable it yet**
-(see `tools/beat-export/README.md`). The model itself (9 MB) is in no package: the app downloads it
+download, so it is a Cargo feature, off in a plain `cargo build`; **release builds enable it, from
+0.3.0** (measurements: `tools/beat-export/README.md`). The AUR recipes that build from source do
+not: ort-sys would download during `build()`. The model itself (9 MB) is in no package: the app downloads it
 the first time Beats is turned on, checks its sha256, and keeps it in the user's data folder.
 
 | Release profile | without `beats` | with `beats` |
@@ -121,8 +122,8 @@ binary, or the binary does not start:
   AUR packages install it in `/usr/lib/kinda-mid/` when the build has it.
 - **Windows:** `windows-zip.ps1` puts `webgpu_dawn.dll` and `dxcompiler.dll` beside the exe.
   `DirectML.dll` comes from Windows itself.
-- **Licences:** pyke's archives carry none, so `docs/licenses/beats/` has ONNX Runtime's,
-  Dawn's and the DirectX Shader Compiler's at the exact versions, and every package carrying
+- **Licences:** pyke's archives carry none, so `docs/licenses/beats/` has Beat This!'s (the
+  model's), ONNX Runtime's, Dawn's and the DirectX Shader Compiler's at the exact versions, and every package carrying
   beat tracking ships them (`docs/licenses/beats/README.md`).
 
 `kinda-mid --beats-check [MODEL]` checks a built or packaged binary: it prints ONNX Runtime's
@@ -140,4 +141,5 @@ the files, package it as a release would, and run `--beats-check` on the package
 cargo build --locked --release --features beats    # from the repo root
 packaging/check-ort-binaries.sh x86_64-unknown-linux-gnu
 make -C packaging all                              # ships Dawn because the binary needs it
+make -C packaging verify                           # Dawn a real file and every licence, in all three
 ```

@@ -1,4 +1,4 @@
-# Targets: check tarball deb rpm all checksums clean
+# Targets: check tarball deb rpm all verify checksums clean
 
 REPO_ROOT := $(CURDIR)/..
 VERSION := $(shell awk '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^version[[:space:]]*=/{n=split($$0,a,"\""); print a[2]; exit}' $(REPO_ROOT)/Cargo.toml)
@@ -17,7 +17,7 @@ RELEASE_BIN := $(REPO_ROOT)/target/release/kinda-mid
 # lib/kinda-mid/ (the binary's run path), with the licences in docs/licenses/beats/.
 DAWN_LIB := $(REPO_ROOT)/target/release/libwebgpu_dawn.so
 BEATS := $(shell readelf -d $(RELEASE_BIN) 2>/dev/null | grep -q 'Shared library: \[libwebgpu_dawn.so\]' && echo 1)
-BEATS_LICENSES := onnxruntime-LICENSE.txt onnxruntime-ThirdPartyNotices.txt dawn-LICENSE.txt
+BEATS_LICENSES := beat_this_live-LICENSE.txt onnxruntime-LICENSE.txt onnxruntime-ThirdPartyNotices.txt dawn-LICENSE.txt
 NFPM_CONFIG := $(if $(BEATS),$(DIST)/nfpm-beats.generated.yaml,$(CURDIR)/nfpm.yaml)
 override GLIBC_VERSION := $(shell \
 	objdump -T $(RELEASE_BIN) $(if $(BEATS),$(DAWN_LIB)) 2>/dev/null \
@@ -40,7 +40,7 @@ export GLIBC_VERSION
 export MIN_PIPEWIRE_VERSION
 export SOURCE_DATE_EPOCH
 
-.PHONY: all check nfpm-check tarball deb rpm checksums clean
+.PHONY: all check verify nfpm-check tarball deb rpm checksums clean
 
 all: tarball deb rpm checksums
 
@@ -86,11 +86,14 @@ tarball: check | $(DIST)
 	@echo "==> $(TARBALL)"
 
 # nfpm (deb / rpm). With beat tracking the config is nfpm.yaml plus libstdc++ >= 13.2 (Dawn and
-# ONNX Runtime need GLIBCXX_3.4.32) in both depends lists and nfpm-beats.yaml's files.
+# ONNX Runtime need GLIBCXX_3.4.32) in both depends lists and nfpm-beats.yaml's files. ort-sys
+# leaves libwebgpu_dawn.so as a symbolic link into its cache, and nfpm packs a link as a link, so
+# it is given a copy.
 $(DIST)/nfpm-beats.generated.yaml: nfpm.yaml nfpm-beats.yaml | $(DIST)
 	awk '/^depends:$$/ { print; print "  - libstdc++6 (>= 13.2)"; next } \
 	     /^    depends:$$/ { print; print "      - libstdc++ >= 13.2"; next } { print }' nfpm.yaml > $@
 	cat nfpm-beats.yaml >> $@
+	install -Dm0755 $(DAWN_LIB) $(DIST)/beats/libwebgpu_dawn.so
 
 deb: nfpm-check $(if $(BEATS),$(DIST)/nfpm-beats.generated.yaml) | $(DIST)
 	nfpm package --config $(NFPM_CONFIG) --packager deb --target $(DIST)/
@@ -99,6 +102,10 @@ deb: nfpm-check $(if $(BEATS),$(DIST)/nfpm-beats.generated.yaml) | $(DIST)
 rpm: nfpm-check $(if $(BEATS),$(DIST)/nfpm-beats.generated.yaml) | $(DIST)
 	nfpm package --config $(NFPM_CONFIG) --packager rpm --target $(DIST)/
 	@echo "==> $(RPM)"
+
+# What is inside the packages just built (needs bsdtar)
+verify:
+	./check-packages.sh $(if $(BEATS),--beats) $(TARBALL) $(DEB) $(RPM)
 
 # Checksums
 checksums: tarball deb rpm

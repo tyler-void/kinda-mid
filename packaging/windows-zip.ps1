@@ -26,7 +26,7 @@ if (Test-Path target/release/webgpu_dawn.dll) {
         $source = if ($item.LinkType) { $item.ResolveLinkTarget($true).FullName } else { $item.FullName }
         Copy-Item $source (Join-Path $stage $dll)
     }
-    foreach ($license in 'onnxruntime-LICENSE.txt', 'onnxruntime-ThirdPartyNotices.txt', 'dawn-LICENSE.txt',
+    foreach ($license in 'beat_this_live-LICENSE.txt', 'onnxruntime-LICENSE.txt', 'onnxruntime-ThirdPartyNotices.txt', 'dawn-LICENSE.txt',
                          'dxcompiler-LICENSE.txt', 'dxcompiler-ThirdPartyNotices.txt') {
         Copy-Item "docs/licenses/beats/$license" "$stage/licenses"
     }

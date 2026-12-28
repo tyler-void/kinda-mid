@@ -6,6 +6,7 @@ uses, and every package and archive that carries beat tracking ships them.
 
 | File | Project and version | Where it is in the build |
 |---|---|---|
+| `beat_this_live-LICENSE.txt` (MIT, code and weights) | Beat This! Live Zero, `github.com/CPJKU/beat_this_live` at `353065f` | the model the app downloads (release `beats-model-1`), and the peak picking ported in `src/beats/pick.rs`; the app writes it beside the model too |
 | `onnxruntime-LICENSE.txt` (MIT) | ONNX Runtime v1.31.0 (commit 402979a, as `--beats-check` reports) | linked statically into the binary |
 | `onnxruntime-ThirdPartyNotices.txt` | the same; it includes Dawn's BSD licence and the libraries ONNX Runtime builds in | linked statically |
 | `dawn-LICENSE.txt` (BSD-3-Clause and others, by path) | Dawn v20260916.214021, the tag ONNX Runtime 1.31.0 pins in `cmake/deps.txt` | `libwebgpu_dawn.so` / `webgpu_dawn.dll` beside the binary |
