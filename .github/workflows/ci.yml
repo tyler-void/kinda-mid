@@ -146,7 +146,8 @@ jobs:
 
       - name: Test beat tracking
         # The log-mel, the picker, the clock and the stream; the model itself needs a GPU.
-        run: cargo test --locked --features beats --lib beats::
+        run: |
+          cargo test --locked --features beats --lib beats::
 
       - name: Build the release
         run: cargo build --locked --release --features beats
