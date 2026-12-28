@@ -604,6 +604,11 @@ pub struct AudioReader {
 }
 
 impl AudioReader {
+    /// When the last of what `drain` has delivered was captured.
+    pub fn position(&self) -> Instant {
+        self.shared.epoch + Duration::from_nanos(self.cursor)
+    }
+
     pub fn drain(&mut self, now: Instant, mut consume: impl FnMut(CapturedSpan<'_>)) {
         if self.shared.ingest() != IngestState::Active {
             return;

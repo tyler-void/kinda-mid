@@ -6,6 +6,7 @@
 //! Capture stays at its negotiated PipeWire quantum. DSP work is amortized into
 //! sample-rate-scaled batches so compositor cadence does not become DSP cadence.
 
+use crate::beats::BeatsHandle;
 use crate::dsp::{AudioFormat, MAX_AUDIO_CHANNELS, SampleRate};
 use crate::infra::{AudioReader, CapturedSpan};
 use crate::visuals::registry::{VisualManager, VisualManagerHandle};
@@ -89,16 +90,18 @@ impl DspBatcher {
 pub(crate) struct MeterEngine {
     audio: AudioReader,
     visuals: VisualManagerHandle,
+    beats: BeatsHandle,
     batcher: DspBatcher,
     active: bool,
     paused: bool,
 }
 
 impl MeterEngine {
-    pub fn new(audio: AudioReader, visuals: VisualManagerHandle) -> Self {
+    pub fn new(audio: AudioReader, visuals: VisualManagerHandle, beats: BeatsHandle) -> Self {
         Self {
             audio,
             visuals,
+            beats,
             batcher: DspBatcher::default(),
             active: true,
             paused: false,
@@ -116,17 +119,28 @@ impl MeterEngine {
         let Self {
             audio,
             visuals,
+            beats,
             batcher,
             ..
         } = self;
         let mut manager = visuals.borrow_mut();
+        let mut beats = beats.borrow_mut();
         audio.drain(now, |span| match span {
-            CapturedSpan::Pcm { samples, format } => batcher.push(&mut manager, samples, format),
+            CapturedSpan::Pcm { samples, format } => {
+                beats.audio(samples, format);
+                batcher.push(&mut manager, samples, format);
+            }
             CapturedSpan::Silence { frames, format } => {
+                beats.silence(frames, format);
                 batcher.push_silence(&mut manager, frames, format);
             }
-            CapturedSpan::Reset => batcher.reset(&mut manager),
+            CapturedSpan::Reset => {
+                beats.reset();
+                batcher.reset(&mut manager);
+            }
         });
+        beats.stamp(audio.position());
+        drop(beats);
         batcher.present(&manager, now);
         let quiescent = allow_quiescence
             && manager.is_quiescent()
@@ -138,6 +152,7 @@ impl MeterEngine {
     pub fn wake(&mut self) -> bool {
         let running = self.running();
         if running && self.audio.set_active(true) {
+            self.beats.borrow_mut().reset();
             self.batcher.clear();
         }
         running
@@ -157,6 +172,7 @@ impl MeterEngine {
 
     fn sync_capture(&mut self) {
         self.audio.set_active(self.running());
+        self.beats.borrow_mut().reset();
         self.batcher.clear();
     }
 }
@@ -181,7 +197,11 @@ mod tests {
     #[test]
     fn pause_gates_capture_at_the_producer() {
         let visuals = std::rc::Rc::new(std::cell::RefCell::new(VisualManager::default()));
-        let mut meter = MeterEngine::new(crate::infra::test_audio_reader(), visuals);
+        let mut meter = MeterEngine::new(
+            crate::infra::test_audio_reader(),
+            visuals,
+            BeatsHandle::default(),
+        );
         assert!(meter.audio.is_active());
         meter.set_paused(true);
         assert!(!meter.audio.is_active());

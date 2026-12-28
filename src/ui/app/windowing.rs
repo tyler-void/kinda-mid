@@ -313,6 +313,8 @@ impl UiApp {
             lava,
             chroma: window.chroma,
             soft_sparks: window.sparks == Sparks::Soft,
+            beats: window.beats,
+            beat_offset_ms: window.beat_offset_ms.get(),
         })
     }
 

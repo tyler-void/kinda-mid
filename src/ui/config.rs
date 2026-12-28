@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Maika Namuo
 
+use crate::beats::{Beats, BeatsHandle};
 use crate::domain::routing::{CaptureMode, StreamIdentity};
 use crate::domain::visuals::VisualKind;
 use crate::infra::{CaptureControl, CaptureView};
 use crate::persistence::settings::{
-    BUILTIN_THEME, Backdrop, BarAlignment, BarHeight, SettingsHandle, Sparks, SpectrumShare,
-    ThemeChoice, ThemeName, VisualFrameRate, WindowLayout, clamp_bar_height,
+    BUILTIN_THEME, Backdrop, BarAlignment, BarHeight, BeatOffset, SettingsHandle, Sparks,
+    SpectrumShare, ThemeChoice, ThemeName, VisualFrameRate, WindowLayout, clamp_bar_height,
 };
 use crate::ui::outputs::{BarMonitorOption, BarOutputs};
 use crate::ui::theme;
@@ -73,6 +74,8 @@ pub enum ConfigMessage {
     BackdropChanged(Backdrop),
     SparksChanged(Sparks),
     ChromaToggled(bool),
+    BeatsToggled(bool),
+    BeatOffsetChanged(i32),
     SpectrumShareChanged(u32),
     BarModeToggled(bool),
     BarAlignmentChanged(BarAlignment),
@@ -89,6 +92,7 @@ pub struct ConfigPage {
     // None while PipeWire is unreachable. Refreshed before the page is shown.
     capture_view: Option<Arc<CaptureView>>,
     settings: SettingsHandle,
+    beats: BeatsHandle,
     disclosure: Disclosure,
     bg_palette: PaletteEditor,
     scroll: ScrollGlow,
@@ -98,12 +102,13 @@ pub struct ConfigPage {
 }
 
 impl ConfigPage {
-    pub fn new(capture: CaptureControl, settings: SettingsHandle) -> Self {
+    pub fn new(capture: CaptureControl, settings: SettingsHandle, beats: BeatsHandle) -> Self {
         let theme_choices = settings.borrow().themes();
         let mut page = Self {
             capture,
             capture_view: None,
             settings,
+            beats,
             disclosure: Disclosure::default(),
             bg_palette: PaletteEditor::new(theme::background::PALETTE),
             scroll: ScrollGlow::default(),
@@ -182,6 +187,11 @@ impl ConfigPage {
                 settings.edit(|s| s.main_window.sparks = value);
             }
             ConfigMessage::ChromaToggled(value) => settings.edit(|s| s.main_window.chroma = value),
+            ConfigMessage::BeatsToggled(value) => settings.edit(|s| s.main_window.beats = value),
+            ConfigMessage::BeatOffsetChanged(value) => {
+                let offset = BeatOffset::must(value.clamp(BeatOffset::MIN, BeatOffset::MAX));
+                settings.edit(|s| s.main_window.beat_offset_ms = offset);
+            }
             ConfigMessage::SpectrumShareChanged(value) => {
                 let share = value.clamp(SpectrumShare::MIN, SpectrumShare::MAX);
                 settings.edit(|s| s.main_window.spectrum_share = SpectrumShare::must(share));
@@ -342,6 +352,23 @@ impl ConfigPage {
         if window.backdrop != Backdrop::Plain {
             let chroma = toggle("Chord colours", window.chroma, ConfigMessage::ChromaToggled);
             content = content.push(chroma);
+        }
+        if window.backdrop != Backdrop::Plain && Beats::AVAILABLE {
+            content = content.push(toggle("Beats", window.beats, ConfigMessage::BeatsToggled));
+            if window.beats {
+                let offset = window.beat_offset_ms.get();
+                let range = SliderRange::new(BeatOffset::MIN as f32, BeatOffset::MAX as f32, 5.0);
+                content = content.push(slider!(
+                    "Beat offset",
+                    offset as f32,
+                    range,
+                    |value| ConfigMessage::BeatOffsetChanged(value.round() as i32),
+                    format!("{offset} ms")
+                ));
+                let status = self.beats.borrow().status();
+                content =
+                    content.push(status.map(|status| text(status).size(theme::SMALL_TEXT_SIZE)));
+            }
         }
         if window.layout == WindowLayout::Stacked {
             let share = window.spectrum_share.get();

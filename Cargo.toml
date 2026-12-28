@@ -25,6 +25,8 @@ ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, fea
     "copy-dylibs",
     "api-31",
 ] }
+# Beat tracking: the model is downloaded once and checked.
+hmac-sha256 = { version = "1.1.17", optional = true }
 rtrb = "0.4.1"
 serde_json = "1.0.157"
 async-channel = "2.5"
@@ -55,6 +57,7 @@ tempfile = "3.27.0"
 
 # PipeWire capture, the Wayland bar and inotify reloads are Linux-only.
 [target.'cfg(target_os = "linux")'.dependencies]
+ureq = { version = "3.6.0", optional = true, default-features = false, features = ["rustls"] }
 pipewire = { version = "0.10.1", features = ["v0_3_77"] }
 wayland-client = "0.31.15"
 rustix = { version = "1.1.6", features = ["fs"] }
@@ -63,6 +66,7 @@ iced_exwlshell = { version = "0.21.4", default-features = false, features = [ "m
 
 # Windows captures the output mix through WASAPI loopback and draws with Direct3D 12.
 [target.'cfg(windows)'.dependencies]
+ureq = { version = "3.6.0", optional = true, default-features = false, features = ["native-tls"] }
 cpal = "0.18.2"
 wgpu = { version = "27.0.1", default-features = false, features = [ "dx12" ] }
 
@@ -95,4 +99,4 @@ debug = "full"
 [features]
 # Beat tracking: links ONNX Runtime statically and Dawn (WebGPU) as a shared library that ships
 # beside the binary (packaging/README.md, "Beat tracking").
-beats = ["dep:ort"]
+beats = ["dep:ort", "dep:hmac-sha256", "dep:ureq"]

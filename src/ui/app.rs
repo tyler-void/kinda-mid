@@ -5,6 +5,7 @@ mod message;
 mod sync;
 mod windowing;
 
+use crate::beats::BeatsHandle;
 use crate::infra::{AudioReader, CaptureControl};
 use crate::meter::MeterEngine;
 use crate::persistence::settings::{BarAlignment, SettingsHandle, clamp_bar_height};
@@ -144,18 +145,20 @@ impl UiApp {
         let mut manager = VisualManager::default();
         manager.apply_visual_settings(&data.visuals, None);
         manager.apply_palettes(settings_handle.borrow().theme(), None);
-        let visuals_page = VisualsPage::new(settings_handle.clone());
+        let beats = BeatsHandle::default();
+        let visuals_page = VisualsPage::new(settings_handle.clone(), Rc::clone(&beats));
         let visual_manager = Rc::new(RefCell::new(manager));
         let reader = audio
             .borrow_mut()
             .take()
             .expect("audio reader already taken");
         let audio_wake = reader.wake_handle();
-        let mut meter_engine = MeterEngine::new(reader, Rc::clone(&visual_manager));
+        let mut meter_engine =
+            MeterEngine::new(reader, Rc::clone(&visual_manager), Rc::clone(&beats));
         meter_engine.set_active(visual_manager.borrow().has_enabled());
 
         let capture_changes = capture.changes();
-        let config_page = ConfigPage::new(capture, settings_handle.clone());
+        let config_page = ConfigPage::new(capture, settings_handle.clone(), beats);
         // Outputs are announced after startup, and a bar waits for the first.
         let (main_window, open_task) = open_main_window(&data, use_layershell, false);
         let frames = RefCell::new(FrameCoordinator::new(meter_engine, data.visual_frame_rate));

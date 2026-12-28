@@ -24,6 +24,12 @@ crate::macros::bounded! {
     pub struct SpectrumShare(u32) in 20..=85;
 }
 
+crate::macros::bounded! {
+    /// How long after a beat is captured the backdrop swells on it (ms): the time the sound
+    /// takes to be heard (Bluetooth adds a lot), less the display's own delay.
+    pub struct BeatOffset(i32) in -200..=500;
+}
+
 // Row: every visual side by side (upstream). Stacked: the spectrum spans the top and the
 // other visuals share the row beneath it.
 // Plain: the theme's background. Halo: drifting lights that swell with the bass, under grain.
@@ -49,6 +55,10 @@ fn is_plain(backdrop: &Backdrop) -> bool {
 
 fn is_glints(sparks: &Sparks) -> bool {
     *sparks == Sparks::Glints
+}
+
+fn is_no_offset(offset: &BeatOffset) -> bool {
+    offset.get() == 0
 }
 
 fn is_default_share(share: &SpectrumShare) -> bool {
@@ -91,6 +101,11 @@ lossy::settings_struct! {
         // Chord colours: a lit backdrop takes the colours of the chord being played.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub chroma: bool = false,
+        // Beat tracking (builds with the `beats` feature): a lit backdrop swells on the beats.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pub beats: bool = false,
+        #[serde(skip_serializing_if = "is_no_offset")]
+        pub beat_offset_ms: BeatOffset = BeatOffset::must(0),
     }
 }
 
@@ -171,6 +186,19 @@ mod tests {
 
     fn load(value: Value) -> UiSettings {
         lossy::settings(value, UiSettings::SCOPE, UiSettings::read_fields)
+    }
+
+    #[test]
+    fn beat_tracking_is_off_until_asked_for_and_its_offset_is_bounded() {
+        let defaults = load(serde_json::json!({})).main_window;
+        assert!(!defaults.beats && defaults.beat_offset_ms.get() == 0);
+        let written = serde_json::to_value(defaults).unwrap();
+        assert!(written.get("beats").is_none() && written.get("beat_offset_ms").is_none());
+        let on = serde_json::json!({"main_window": {"beats": true, "beat_offset_ms": 180}});
+        let on = load(on).main_window;
+        assert!(on.beats && on.beat_offset_ms.get() == 180);
+        let wild = load(serde_json::json!({"main_window": {"beat_offset_ms": 2_000}}));
+        assert_eq!(wild.main_window.beat_offset_ms.get(), 0);
     }
 
     #[test]
