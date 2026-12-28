@@ -60,7 +60,8 @@ From `beat_this/preprocessing.py` (`LogMelSpect`) and `inference.py` (`Audio2Fra
 3. `torchaudio.transforms.MelSpectrogram(sample_rate=22050, n_fft=1024, hop_length=441, f_min=30,
    f_max=11000, n_mels=128, mel_scale="slaney", norm=None, normalized="frame_length", power=1)`:
    win_length 1024, periodic Hann window, **centred** STFT with reflect padding, magnitude (power 1),
-   STFT scaled by 1/sqrt(window energy) ("frame_length" normalisation), Slaney mel scale with no
+   STFT scaled by 1/sqrt(n_fft) = 1/32 ("frame_length" normalisation; this README said
+   1/sqrt(window energy) until 2026-12-28, which is 0.49 off the fixture), Slaney mel scale with no
    filter normalisation.
 4. Transpose to [frames, 128]; **log1p(1000 · x)**. Frames = 1 + samples // 441, 50 per second.
 
@@ -242,6 +243,34 @@ excerpts and the fixture as Stage A. It lived in a scratch crate and is not comm
 - `libwebgpu_dawn.so` has to ship with the binary and be found through an rpath; without one the
   binary does not find it.
 
+## Stage B steps 2 to 4 (2026-12-28): live in the app
+
+`src/beats/`: audio stamped with its capture time goes to a thread that resamples it, computes the
+log-mel, runs `live_zero_256.onnx` on WebGPU every 8 frames and picks beats; a clock fits a grid
+through the last 8 beats, votes on the bar, and the lit backdrop swells on the beats it predicts.
+
+- **Parity:** the Rust path on the fixture's audio, on the RTX 3060 through WebGPU, is within
+  2.3e-5 of `fixture_live.py`'s CPU logits at all 512 frames, with the same 14 beats.
+- **A beat falls 40 ms after the model's peak** (`alignment.py`: 221 drum hits at known times, five
+  tempos: mean 40.3 ms, sd 10.7). `picked` in these tools returns the peak's own frame, so its times
+  are 40 ms early; the published code's `shift` of 3 would make them 20 ms late.
+- **Self-check** at start: one pass over the fixture's first 253 frames against
+  `fixture/selfcheck_256.f32` (CPU EP), at most 0.05 logits off, or beats stay off. The RTX 3060
+  gives 1.7e-5, the UHD 1.5e-5.
+- **On screen** (release build, 1720x1440 at 60 Hz, screen and sound recorded together, 36 hits of
+  a known 103 BPM pattern, offset 0): the lava is 94% swollen 33 ms after a hit in the recording,
+  where the oscilloscope reaches half its swing at 42 ms; following the bass it is at 89% at 100 ms.
+- **Real songs** (40 s each from 1:00, the clock's prediction against the beat then heard, median):
+  Empire State Of Mind 10 ms, Wii Theme 1 ms, First Of The Year 18 ms, 半生雪 10 ms. The bar holds
+  every four beats through the Wii excerpt where the model's own downbeats wander.
+
+| in the app, 30 s | a pass, median / p90 / max | repeated frames, beats off / on |
+|---|---|---|
+| RTX 3060 | 15.7 / 52.3 / 58.5 ms | 0 / 0 of 1319 |
+| UHD iGPU alone, drawing too | 150.0 / 158.1 / 173.4 ms | 0 / 0 of 1319 |
+
+A hop is 160 ms, so the UHD has almost nothing to spare. Beats cost about 0.15 of a CPU core.
+
 ## The fixture (`fixture/`, committed)
 
 512 frames (10.24 s) of kinda-mid's README demo track from 25 s (the gap and the drop), an original
@@ -250,3 +279,5 @@ drumstep piece generated for kinda-mid with [ACE-Step 1.5](https://github.com/AC
 `audio_22050.f32` (225,351 samples), `logmel_512x128.f32` (row-major), and the beat and downbeat
 logits of one `live_zero.onnx` pass (`*_onnx.f32`) and of the published model in torch
 (`*_torch.f32`). 14 beats, 0.70 s apart (the track's half-time 87 BPM).
+`beat_256_hop8.f32`, `downbeat_256_hop8.f32` and `selfcheck_256.f32` are the same clip through the
+256-frame model as the app runs it (`fixture_live.py`).

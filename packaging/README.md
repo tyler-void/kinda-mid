@@ -100,7 +100,8 @@ kinda-mid-<version>-x86_64-linux-gnu/
 Beat tracking runs a small model on ONNX Runtime's WebGPU execution provider, from pyke's
 prebuilt ONNX Runtime 1.31 that ort-sys downloads at build time. It roughly triples the
 download, so it is a Cargo feature, off by default, and **release builds do not enable it yet**
-(nothing uses it before Stage B step 2; see `tools/beat-export/README.md`).
+(see `tools/beat-export/README.md`). The model itself (9 MB) is in no package: the app downloads it
+the first time Beats is turned on, checks its sha256, and keeps it in the user's data folder.
 
 | Release profile | without `beats` | with `beats` |
 |---|---|---|
@@ -125,8 +126,8 @@ binary, or the binary does not start:
   beat tracking ships them (`docs/licenses/beats/README.md`).
 
 `kinda-mid --beats-check [MODEL]` checks a built or packaged binary: it prints ONNX Runtime's
-build info and, given a model, opens a WebGPU session (exit 0 if it worked, 1 if not, 2 in a
-build without beat tracking).
+build info and, given the model, opens a WebGPU session and runs the app's self-check on it (exit
+0 if it worked, 1 if not, 2 in a build without beat tracking).
 
 **Downloaded binaries.** ort-sys checks pyke's archive against the sha256 it pins, but only when
 it downloads; a cache it finds already unpacked (`~/.cache/ort.pyke.io/dfbin/<target>/<archive

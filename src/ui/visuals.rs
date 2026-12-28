@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Maika Namuo
 
+use crate::beats::BeatsHandle;
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{SettingsHandle, WidthBasis};
 use crate::ui::widgets::pane_grid::{self, Content as PaneContent, Pane};
@@ -33,16 +34,20 @@ pub struct VisualsPage {
     // Some while a lit backdrop is on; `look` says how it is drawn.
     halo: Option<RefCell<HaloState>>,
     look: LitBackdrop,
+    beats: BeatsHandle,
     hovered_pane: Option<Pane>,
 }
 
 /// How a lit backdrop is drawn: the lava lamp or the Halo, coloured by the chord being played or
-/// in 0.1's colours, its treble as 0.1's glints or as soft sparks.
+/// in 0.1's colours, its treble as 0.1's glints or as soft sparks, swelling with the bass or, with
+/// beat tracking, on the beats (drawn `beat_offset_ms` after they are captured).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LitBackdrop {
     pub lava: bool,
     pub chroma: bool,
     pub soft_sparks: bool,
+    pub beats: bool,
+    pub beat_offset_ms: i32,
 }
 
 /// How the main window arranges its visuals; the bar always uses a row.
@@ -68,7 +73,7 @@ const OPEN_STEREO_RADIUS: u16 = 330;
 const OPEN_REFERENCE_HEIGHT: u16 = 1440;
 
 impl VisualsPage {
-    pub fn new(settings: SettingsHandle) -> Self {
+    pub fn new(settings: SettingsHandle, beats: BeatsHandle) -> Self {
         Self {
             settings,
             panes: Vec::new(),
@@ -78,6 +83,7 @@ impl VisualsPage {
             share: 60,
             halo: None,
             look: LitBackdrop::default(),
+            beats,
             hovered_pane: None,
         }
     }
@@ -135,10 +141,19 @@ impl VisualsPage {
             lava,
             chroma,
             soft_sparks,
+            ..
         } = self.look;
         let open = self.arrangement == Arrangement::Open;
         stack![
-            halo(state, spectrum, lava, open, soft_sparks, chroma),
+            halo(
+                state,
+                spectrum,
+                lava,
+                open,
+                soft_sparks,
+                chroma,
+                &self.beats
+            ),
             visuals,
             grain()
         ]
@@ -151,6 +166,9 @@ impl VisualsPage {
             self.halo = backdrop.map(|_| RefCell::default());
         }
         self.look = backdrop.unwrap_or_default();
+        self.beats
+            .borrow_mut()
+            .set(self.look.beats, self.look.beat_offset_ms);
     }
 
     fn visuals_view(&self, reorder_enabled: bool) -> Element<'_, VisualsMessage> {

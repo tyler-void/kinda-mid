@@ -4,7 +4,6 @@
 
 //! kinda-mid as a library, so tools in this repository can build on it; `run` starts the app.
 
-#[cfg(feature = "beats")]
 mod beats;
 mod domain;
 mod dsp;

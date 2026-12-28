@@ -11,6 +11,7 @@
 //! With chord colours on, the harmony tints the room: the lights (and the wax) take the colours
 //! of the chord being played, set round the circle of fifths.
 
+use crate::beats::{BeatsHandle, Position};
 use crate::dsp::PITCH_CLASSES;
 use crate::util::color::{color_to_rgba, lerp_color};
 use crate::visuals::envelopes::{RELEASE_S, follow};
@@ -221,6 +222,7 @@ pub struct HaloState {
     // The treble's soft sparks, when they replace the glints.
     sparks: Sparks,
     chord: ChordColours,
+    on_beat: OnBeat,
 }
 
 impl Default for HaloState {
@@ -237,7 +239,43 @@ impl Default for HaloState {
             }; 2],
             sparks: Sparks::default(),
             chord: ChordColours::default(),
+            on_beat: OnBeat::default(),
         }
+    }
+}
+
+/// Beats swell to the bass's own recent loudness, which this remembers for about this long (s).
+const LOUDNESS_RELEASE_S: f32 = 3.0;
+/// How long the lights take to go from following the bass to landing on the beats, and back (s).
+const ON_BEAT_S: f32 = 0.5;
+
+/// The bass swell on the beats (Cargo feature `beats`): while there is a steady beat the lights
+/// swell on each predicted beat, biggest on the first of the bar and as big as the bass has
+/// lately been, instead of with the bass level itself.
+#[derive(Default)]
+struct OnBeat {
+    // The bass envelope's recent peak.
+    loudness: f32,
+    swell: f32,
+    // 0 following the bass, 1 on the beats.
+    mix: f32,
+}
+
+impl OnBeat {
+    fn advance(&mut self, dt: f32, bass: f32, beat: Option<Position>) -> f32 {
+        self.loudness = bass.max(follow(self.loudness, 0.0, dt, LOUDNESS_RELEASE_S));
+        let step = dt / ON_BEAT_S;
+        match beat {
+            Some(beat) => {
+                self.swell = self.loudness * beat.swell();
+                self.mix = (self.mix + step).min(1.0);
+            }
+            None => {
+                self.swell = follow(self.swell, 0.0, dt, RELEASE_S[0]);
+                self.mix = (self.mix - step).max(0.0);
+            }
+        }
+        bass + (self.swell - bass) * self.mix
     }
 }
 
@@ -335,12 +373,14 @@ struct Halo<'a> {
     open_floor: bool,
     soft_sparks: bool,
     chroma: bool,
+    beats: &'a BeatsHandle,
 }
 
 /// The backdrop, sized to fill; `spectrum` drives the bass pulse when it is shown, and `lava`
 /// draws the lights as merging metaballs instead of soft glows. `open_floor` places the mouth
 /// for the open-floor layout; `soft_sparks` draws the treble as soft sparks placed by its pan
-/// instead of 0.1's glints; `chroma` colours the lights by the chord being played.
+/// instead of 0.1's glints; `chroma` colours the lights by the chord being played; while `beats`
+/// hears a steady beat, the lights swell on it.
 pub(crate) fn halo<'a, M: 'a>(
     state: &'a RefCell<HaloState>,
     spectrum: Option<&'a VisualContent>,
@@ -348,6 +388,7 @@ pub(crate) fn halo<'a, M: 'a>(
     open_floor: bool,
     soft_sparks: bool,
     chroma: bool,
+    beats: &'a BeatsHandle,
 ) -> Element<'a, M> {
     Element::new(Halo {
         state,
@@ -356,6 +397,7 @@ pub(crate) fn halo<'a, M: 'a>(
         open_floor,
         soft_sparks,
         chroma,
+        beats,
     })
 }
 
@@ -377,8 +419,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Halo<'_> {
         let bounds = layout.bounds();
         let lava = this.lava;
         let mut state = this.state.borrow_mut();
-        let dt = state.tick(Instant::now());
-        let frame = state.advance(dt, voices, detail, chroma);
+        let now = Instant::now();
+        let dt = state.tick(now);
+        let mut frame = state.advance(dt, voices, detail, chroma);
+        let beat = this.beats.borrow_mut().position(now);
+        frame.energy[0] = state.on_beat.advance(dt.min(0.25), frame.energy[0], beat);
         let sparks = if this.soft_sparks {
             let surfaces = Surfaces {
                 size: [bounds.width, bounds.height],
