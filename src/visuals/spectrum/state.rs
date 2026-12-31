@@ -94,8 +94,6 @@ crate::macros::default_struct! {
         window_height: f32 = KEYLINE_REFERENCE_HEIGHT,
         // Whether it is on the open floor, where the line fades out below the plot's floor.
         open_floor: bool = false,
-        // Where the bass, mids and treble sit between the speakers, from the latest snapshot.
-        stereo: crate::visuals::stereo_bands::Placement = Default::default(),
         // Bass, mid and treble levels for the backdrop, 0..1 on the displayed level scale.
         voices: [f32; 3] = [0.0; 3],
         // The mids in fine detail for the backdrop's strings, low to high, 0..1 like `voices`.
@@ -157,11 +155,6 @@ impl SpectrumState {
     /// (4-16 kHz) are on the displayed scale: 0 when silent, 1 at the top of the display.
     pub(in crate::visuals) fn voices(&self) -> [f32; 3] {
         self.voices
-    }
-
-    /// Where the treble sits between the speakers: -1 hard left .. 1 hard right.
-    pub(in crate::visuals) fn treble_pan(&self) -> f32 {
-        self.stereo.pan[2]
     }
 
     /// The mids (250 Hz-4 kHz) at `MID_DETAIL` log-spaced points, low to high, on the same scale.
@@ -446,7 +439,6 @@ impl SpectrumState {
         self.effective_range = Some((min_f, max_f));
         self.update_melody(snap, slots, (min_f, max_f));
         self.fade_peak(peak, snap.elapsed);
-        self.stereo = snap.stereo;
         // The afterglow draws the primary line; any of it above the floor lights the sky.
         if self.afterglow_shown() && self.points[0].iter().any(|point| point[1] > 0.0) {
             self.afterglow_lit = Some(Instant::now());

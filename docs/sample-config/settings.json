@@ -141,7 +141,6 @@
     "height": 1440,
     "layout": "open",
     "backdrop": "lava",
-    "sparks": "soft",
     "chroma": true
   },
   "bar": {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Halo backdrop: five soft lights drifting over a deep ground. The film grain is drawn
-// over every layer by grain.wgsl; only the treble's glints live here, on the lit surfaces.
+// over every layer by grain.wgsl.
 // Light paths follow the owner's daily-drip Halo (radius in % of the longer side, start and
 // drift in % of the width and height, scale reached at the far end of the drift, period in s).
 
@@ -8,7 +8,7 @@ struct Halo {
     ground: vec4<f32>,
     // rgb and peak alpha of each light
     lights: array<vec4<f32>, 5>,
-    // time (s), bass energy (0..1), brightness (0..1), 1 when soft sparks replace the glints
+    // time (s), bass energy (0..1), brightness (0..1), unused
     motion: vec4<f32>,
     // width, height of the drawn area in physical pixels; z = 1 for the lava lamp
     size: vec4<f32>,
@@ -67,11 +67,6 @@ const LIP_HEIGHT: f32 = 0.085;
 const STROKE: f32 = 0.0009;
 const RIDGE_ALPHA: f32 = 0.045;
 const LIP_ALPHA: f32 = 0.16;
-// The treble only lights surfaces: a few specks on the wax (or the lights) catch it for a
-// moment, and the wax's rim gets a sheen. Never on the bare ground.
-const SPARKLE_SHARE: f32 = 0.015;
-const SPARKLE_ALPHA: f32 = 0.35;
-
 const TAU: f32 = 6.2831853;
 // How much the bass swells the lights' radius and brightness.
 const BASS_GROWTH: f32 = 0.22;
@@ -92,16 +87,6 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> VertexOutput {
     return output;
 }
 
-// How much lit surface (wax body, or the lights' glow) is under this pixel, 0..1: where the
-// treble's glints may show. Set by `lava` or `lights`.
-var<private> surface: f32 = 0.0;
-
-fn hash(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(0.1031, 0.1030));
-    let r = q + dot(q, q.yx + 33.33);
-    return fract((r.x + r.y) * r.x);
-}
-
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let size = max(halo.size.xy, vec2<f32>(1.0));
@@ -118,16 +103,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         color = lights(p, size, vmax, time, energy, brightness);
     }
     color += mouth_lines(p, size);
-
-    // With treble, a few specks on the lit surfaces catch the light for a moment, like dust in a
-    // sunbeam; the bare ground between them stays still.
-    // (With soft sparks they are drawn by sparks.wgsl instead, over this pass.)
-    if (halo.motion.w < 0.5) {
-        let pixel = floor(input.position.xy);
-        let treble = clamp(halo.voices.y, 0.0, 1.0);
-        let glint = step(1.0 - SPARKLE_SHARE * treble, hash(pixel * 0.731 + floor(time * 9.0)));
-        color = mix(color, vec3<f32>(1.0), glint * SPARKLE_ALPHA * treble * surface);
-    }
     return vec4<f32>(color, 1.0);
 }
 
@@ -231,7 +206,6 @@ fn lights(p: vec2<f32>, size: vec2<f32>, vmax: f32, time: f32, energy: f32, brig
         let light = halo.lights[i];
         let cover = clamp(light.a * falloff * brightness, 0.0, 1.0);
         color = mix(color, light.rgb, cover);
-        surface = max(surface, smoothstep(0.05, 0.25, cover));
     }
     return color;
 }
@@ -266,7 +240,6 @@ fn lava(p: vec2<f32>, size: vec2<f32>, time: f32, energy: f32, brightness: f32) 
     let body = smoothstep(SURFACE - edge, SURFACE + edge, field);
     let rim = body * (1.0 - smoothstep(SURFACE, SURFACE + 0.18, field));
     let glow = clamp(field / SURFACE, 0.0, 1.0);
-    surface = body;
     var color = halo.ground.rgb;
     // Half as opaque as a Halo light's centre (its light's alpha x brightness): the wax is a
     // background the curves read over.

@@ -89,7 +89,6 @@ pub mod loudness {
 pub mod analysis;
 pub(crate) mod envelopes;
 pub(crate) mod onset;
-pub(crate) mod sparks;
 pub(crate) mod stereo_bands;
 
 pub mod oscilloscope {

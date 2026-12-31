@@ -6,8 +6,8 @@ use crate::domain::routing::{CaptureMode, StreamIdentity};
 use crate::domain::visuals::VisualKind;
 use crate::infra::{CaptureControl, CaptureView};
 use crate::persistence::settings::{
-    BUILTIN_THEME, Backdrop, BarAlignment, BarHeight, BeatOffset, SettingsHandle, Sparks,
-    SpectrumShare, ThemeChoice, ThemeName, VisualFrameRate, WindowLayout, clamp_bar_height,
+    BUILTIN_THEME, Backdrop, BarAlignment, BarHeight, BeatOffset, SettingsHandle, SpectrumShare,
+    ThemeChoice, ThemeName, VisualFrameRate, WindowLayout, clamp_bar_height,
 };
 use crate::ui::outputs::{BarMonitorOption, BarOutputs};
 use crate::ui::theme;
@@ -72,7 +72,6 @@ pub enum ConfigMessage {
     DecorationsToggled(bool),
     LayoutChanged(WindowLayout),
     BackdropChanged(Backdrop),
-    SparksChanged(Sparks),
     ChromaToggled(bool),
     BeatsToggled(bool),
     BeatOffsetChanged(i32),
@@ -182,9 +181,6 @@ impl ConfigPage {
             ConfigMessage::LayoutChanged(value) => settings.edit(|s| s.main_window.layout = value),
             ConfigMessage::BackdropChanged(value) => {
                 settings.edit(|s| s.main_window.backdrop = value);
-            }
-            ConfigMessage::SparksChanged(value) => {
-                settings.edit(|s| s.main_window.sparks = value);
             }
             ConfigMessage::ChromaToggled(value) => settings.edit(|s| s.main_window.chroma = value),
             ConfigMessage::BeatsToggled(value) => settings.edit(|s| s.main_window.beats = value),
@@ -345,8 +341,6 @@ impl ConfigPage {
             toggle("Window decorations", data.decorations, Decorations);
             pick("Layout", WindowLayout::ALL, window.layout, ConfigMessage::LayoutChanged);
             pick("Backdrop", Backdrop::ALL, window.backdrop, ConfigMessage::BackdropChanged);
-            (window.backdrop != Backdrop::Plain)
-                .then(|| pick("Treble", Sparks::ALL, window.sparks, ConfigMessage::SparksChanged));
         );
         // The chord colours tint a lit backdrop; a plain one has nothing to tint.
         if window.backdrop != Backdrop::Plain {

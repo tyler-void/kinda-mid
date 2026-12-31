@@ -8,7 +8,6 @@ use crate::util::audio::{
 };
 use crate::util::{Finite, lerp};
 use crate::visuals::Configurable;
-use crate::visuals::stereo_bands::{Placement, StereoBands};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 
@@ -31,8 +30,6 @@ pub struct SpectrumSnapshot {
     pub elapsed: f32,
     pub frequency_bins: Vec<f32>,
     pub traces: [SpectrumTraceSnapshot; TRACE_COUNT],
-    /// Where the bass, mids and treble sit between the speakers (docs/design/desk-deltas.md).
-    pub stereo: Placement,
 }
 
 crate::macros::default_struct! {
@@ -87,12 +84,7 @@ pub struct SpectrumProcessor {
     queues: [HopQueue; TRACE_COUNT],
     levels: [SpectrumLevelBuffers; TRACE_COUNT],
     a_weighting_db: Vec<f32>,
-    // Left and right split into bass, mids and treble; made at the stream's sample rate.
-    stereo: Option<(f32, StereoBands)>,
 }
-
-/// The band edges of the stereo placement (Hz): 0.1's own, where its treble voice starts.
-const STEREO_CROSSOVERS: (f32, f32) = (250.0, 4000.0);
 
 impl SpectrumProcessor {
     pub fn new(config: SpectrumConfig) -> Self {
@@ -111,7 +103,6 @@ impl SpectrumProcessor {
             self.reset_level_buffers();
         }
         self.queues.iter_mut().for_each(HopQueue::clear);
-        self.stereo = None;
     }
 
     fn prepare(&mut self) {
@@ -238,31 +229,8 @@ impl SpectrumProcessor {
 
         self.prepare();
         self.push_sources(block);
-        self.feed_stereo(block);
 
-        let ready = self.process_ready_windows();
-        if ready && let Some((_, stereo)) = &mut self.stereo {
-            self.snapshot.stereo = stereo.frame(self.snapshot.elapsed);
-        }
-        ready.then_some(&self.snapshot)
-    }
-
-    fn feed_stereo(&mut self, block: &AudioBlock<'_>) {
-        let rate = block.sample_rate.hz();
-        // A stream too slow to hold the treble's band edge has no treble to place.
-        if rate < 2.5 * STEREO_CROSSOVERS.1 {
-            self.stereo = None;
-            return;
-        }
-        if self.stereo.as_ref().is_none_or(|(at, _)| *at != rate) {
-            let (low, high) = STEREO_CROSSOVERS;
-            self.stereo = Some((rate, StereoBands::new(rate, low, high)));
-        }
-        if let Some((_, stereo)) = &mut self.stereo {
-            for [left, right] in block.stereo_frames() {
-                stereo.feed(left, right);
-            }
-        }
+        self.process_ready_windows().then_some(&self.snapshot)
     }
 
     fn push_sources(&mut self, block: &AudioBlock<'_>) {

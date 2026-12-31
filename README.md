@@ -27,7 +27,7 @@ open it is, through springs and smoothed envelopes, so it stays calm to look at.
 | --- | --- |
 | **Bass** (30-120 Hz) | Lava-lamp wax (or soft Halo lights) swells and merges on every hit; it follows the attacks, so even a held 808 pulses. |
 | **Mids** (250 Hz-4 kHz) | A mouth in ridgelines speaks: the voice's first formant opens the jaw, the second spreads the lips for "ee" or rounds them for "oo". |
-| **Treble** (4-16 kHz) | The surfaces catch light: a few specks on the wax glint and its rim gets a sheen. |
+| **Treble** (4-16 kHz) | The wax's rim catches light, as a sheen. |
 
 Each band has its own automatic gain, so it moves the same in a quiet song and a
 loud one.
@@ -48,6 +48,10 @@ swell lands with the hit instead of after it.
   stereometer beneath, and no walls between them. Dips sink past the
   spectrum's floor, its glow and grid fade out, and the scope's trace dissolves
   at its ends.
+- **Open floor**: the spectrum and the scope each get the whole width, the stereometer
+  rises behind the scope as a half-disc, and the loudness meter, if on, is a small
+  readout in the corner: the level, the held peak (red within 1 dB of clipping) and a
+  hairline from -40 to 0 dB. Its settings choose what is read (LUFS, RMS or true peak).
 - Everything else from OpenMeters: line and bar spectrum, spectrogram, waveform,
   loudness (EBU R 128), bar mode, pop-out windows, themes.
 

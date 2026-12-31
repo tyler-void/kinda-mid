@@ -28,6 +28,16 @@ const ZONE_COUNT: usize = 4;
 const DANGER_THRESHOLD_INDEX: usize = ZONE_COUNT - 2;
 const VISIBLE_METER_COUNT: usize = 3;
 
+// The open floor's readout: the right meter's level in numbers, the left one's peak under it, and
+// a hairline from FLOOR_BAR_DB.0 to .1. The numbers change this often (s), so they can be read.
+const FLOOR_TEXT_S: f32 = 0.2;
+const FLOOR_LEVEL_SIZE: f32 = 20.0;
+const FLOOR_PEAK_SIZE: f32 = 11.0;
+const FLOOR_BAR_DB: (f32, f32) = (-40.0, 0.0);
+const FLOOR_BAR_PX: f32 = 2.0;
+const FLOOR_INK: f32 = 0.75;
+const FLOOR_FAINT_INK: f32 = 0.4;
+
 // Held and decayed in audio seconds.
 #[derive(Debug, Clone, Copy)]
 struct PeakHold {
@@ -65,6 +75,10 @@ pub(crate) struct LoudnessState {
     geometry: crate::visuals::GeometryKey,
     last_click: Option<mouse::Click>,
     pub(in crate::visuals) reset_requested: bool,
+    open_floor: bool,
+    // The readout's level and peak, and how old they are (s of audio).
+    floor_labels: [Plain<Paragraph>; 2],
+    floor_label_age: f32,
 }
 
 impl Default for LoudnessState {
@@ -82,6 +96,9 @@ impl Default for LoudnessState {
             geometry: crate::visuals::GeometryKey::new(),
             last_click: None,
             reset_requested: false,
+            open_floor: false,
+            floor_labels: Default::default(),
+            floor_label_age: f32::INFINITY,
         };
         state.refresh();
         state
@@ -92,6 +109,43 @@ impl LoudnessState {
     #[cfg(test)]
     pub(crate) fn snapshot(&self) -> (LoudnessSnapshot, Programme) {
         (self.snapshot, self.programme)
+    }
+
+    /// On the open floor the meter is a small readout instead of bars.
+    pub(crate) fn set_open_floor(&mut self, open: bool) {
+        if crate::util::set_if_changed(&mut self.open_floor, open) {
+            self.refresh_floor_labels();
+        }
+    }
+
+    /// The readout's level, held peak, and whether that peak is near clipping.
+    fn floor_levels(&self) -> (f32, f32, bool) {
+        let meters = self.visible_meters();
+        let peak = self.peaks[0].db.max(self.peaks[1].db);
+        let danger = scale(meters[0].0).1[DANGER_THRESHOLD_INDEX];
+        (meters[2].1, peak, peak >= danger)
+    }
+
+    fn refresh_floor_labels(&mut self) {
+        let (level, peak, _) = self.floor_levels();
+        let number = |db: f32, mode| {
+            let unit = scale(mode).0;
+            // At or under the bottom of the scale nothing is playing.
+            if db <= DB_RANGE.0 {
+                format!("– {unit}")
+            } else {
+                format!("{db:.1} {unit}").replace('-', "−")
+            }
+        };
+        let texts = [
+            number(level, self.settings.right_mode),
+            format!("peak {}", number(peak, self.settings.left_mode)),
+        ];
+        let sizes = [FLOOR_LEVEL_SIZE, FLOOR_PEAK_SIZE];
+        for ((label, content), size) in self.floor_labels.iter_mut().zip(&texts).zip(sizes) {
+            label.update(raw_text(content, size, Size::INFINITE));
+        }
+        self.floor_label_age = 0.0;
     }
 
     pub fn reset_audio(&mut self) {
@@ -127,6 +181,10 @@ impl LoudnessState {
         self.snapshot = snapshot;
         self.programme = programme;
         self.update_peak_holds();
+        self.floor_label_age += self.snapshot.elapsed;
+        if self.open_floor && self.floor_label_age >= FLOOR_TEXT_S {
+            self.refresh_floor_labels();
+        }
         self.refresh();
     }
 
@@ -147,6 +205,7 @@ impl LoudnessState {
             self.peaks.fill(PeakHold::FLOOR);
         }
         self.settings = *settings;
+        self.refresh_floor_labels();
         self.refresh();
     }
 
@@ -251,6 +310,53 @@ impl LoudnessState {
     }
 }
 
+impl LoudnessState {
+    /// The readout, right-aligned: the level, the peak, and the hairline with the peak's tick.
+    fn draw_floor(&self, renderer: &mut iced::Renderer, ink: Color, bounds: Rectangle) {
+        let (level, peak, near_clipping) = self.floor_levels();
+        let right = bounds.x + bounds.width;
+        let warn = self.palette[slot::DANGER];
+        let peak_ink = if near_clipping {
+            warn
+        } else {
+            ink.scale_alpha(FLOOR_FAINT_INK)
+        };
+        let inks = [ink.scale_alpha(FLOOR_INK), peak_ink];
+        let mut top = bounds.y;
+        for (label, color) in self.floor_labels.iter().zip(inks) {
+            let size = label.min_bounds();
+            let at = Point::new(right - size.width, top);
+            text::Renderer::fill_paragraph(renderer, label.raw(), at, color, bounds);
+            top += size.height;
+        }
+        let share = |db: f32| {
+            let (low, high) = FLOOR_BAR_DB;
+            ((db - low) / (high - low)).clamp(0.0, 1.0)
+        };
+        let y = bounds.y + bounds.height - FLOOR_BAR_PX;
+        let mut bar = |x: f32, width: f32, color| {
+            if width > 0.0 {
+                let rect = Rectangle::new(Point::new(x, y), Size::new(width, FLOOR_BAR_PX));
+                fill_rect(renderer, rect, color);
+            }
+        };
+        bar(
+            bounds.x,
+            bounds.width,
+            ink.scale_alpha(FLOOR_FAINT_INK * 0.4),
+        );
+        bar(
+            bounds.x,
+            bounds.width * share(level),
+            ink.scale_alpha(FLOOR_INK),
+        );
+        if peak > FLOOR_BAR_DB.0 {
+            let x = bounds.x + (bounds.width - FLOOR_BAR_PX) * share(peak);
+            bar(x, FLOOR_BAR_PX, peak_ink);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MeterSide {
     Left,
@@ -333,6 +439,14 @@ crate::visuals::visualization_widget!(
     update,
     |this, renderer, theme, bounds| {
         let state = this.state.borrow();
+        if state.open_floor {
+            state.draw_floor(
+                renderer,
+                theme.extended_palette().background.base.text,
+                bounds,
+            );
+            return;
+        }
         let params = state.visual_params(bounds);
         let meter_bounds = params.meter_bounds();
         let value = params.bars[2].db;
@@ -408,6 +522,37 @@ mod tests {
             .visual_params(Rectangle::new(Point::ORIGIN, Size::new(200.0, 100.0)))
             .bars
             .map(|fill| fill.db)
+    }
+
+    #[test]
+    fn the_open_floor_reads_the_level_and_warns_near_clipping() {
+        let mut state = LoudnessState::default();
+        set_modes(&mut state, MeterMode::TruePeak, MeterMode::LufsShortTerm);
+        state.set_open_floor(true);
+        let play = |state: &mut LoudnessState, lufs: f32, peak: f32, elapsed: f32| {
+            let mut snapshot = LoudnessSnapshot::with_floor(DEFAULT_FLOOR_DB, 2);
+            snapshot.elapsed = elapsed;
+            snapshot.short_term_loudness = lufs;
+            snapshot.true_peak_db[..2].fill(peak);
+            state.apply_snapshot((snapshot, Programme::default()));
+        };
+        let shown = |state: &LoudnessState| {
+            let [level, peak] = &state.floor_labels;
+            (level.content().to_owned(), peak.content().to_owned())
+        };
+        assert_eq!(shown(&state), ("– LUFS".into(), "peak – dBTP".into()));
+        play(&mut state, -14.23, -6.0, 0.3);
+        assert_eq!(
+            shown(&state),
+            ("−14.2 LUFS".into(), "peak −6.0 dBTP".into())
+        );
+        assert!(!state.floor_levels().2);
+        // Faster than it can be read, the numbers wait; the bar and the warning do not.
+        play(&mut state, -9.0, -0.3, 0.05);
+        assert_eq!(shown(&state).0, "−14.2 LUFS");
+        assert!(state.floor_levels().0 > -9.1 && state.floor_levels().2);
+        play(&mut state, -9.0, -0.3, 0.2);
+        assert_eq!(shown(&state), ("−9.0 LUFS".into(), "peak −0.3 dBTP".into()));
     }
 
     #[test]

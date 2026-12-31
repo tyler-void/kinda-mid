@@ -39,13 +39,12 @@ pub struct VisualsPage {
 }
 
 /// How a lit backdrop is drawn: the lava lamp or the Halo, coloured by the chord being played or
-/// in 0.1's colours, its treble as 0.1's glints or as soft sparks, swelling with the bass or, with
+/// in 0.1's colours, swelling with the bass or, with
 /// beat tracking, on the beats (drawn `beat_offset_ms` after they are captured).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LitBackdrop {
     pub lava: bool,
     pub chroma: bool,
-    pub soft_sparks: bool,
     pub beats: bool,
     pub beat_offset_ms: i32,
 }
@@ -58,7 +57,8 @@ pub enum Arrangement {
     Stacked(u16),
     /// The open floor (docs/design/desk-deltas.md, Layout): the spectrum across the top, the
     /// scope across the whole bottom, the stereometer's half-disc behind it at the bottom centre.
-    /// It has places for those three only; with others shown it falls back to stacked.
+    /// With the loudness meter on, its level reads small in the bottom right corner. It has no
+    /// place for the others; with one of them shown it falls back to stacked.
     Open,
 }
 
@@ -71,6 +71,9 @@ const OPEN_SHARE: u16 = 56;
 const OPEN_SCOPE_LANE: [u16; 2] = [770, 1190];
 const OPEN_STEREO_RADIUS: u16 = 330;
 const OPEN_REFERENCE_HEIGHT: u16 = 1440;
+/// The loudness readout's box, and how far it stays from the window's corner (px).
+const OPEN_LEVEL_SIZE: [f32; 2] = [150.0, 56.0];
+const OPEN_LEVEL_MARGIN: f32 = 22.0;
 
 impl VisualsPage {
     pub fn new(settings: SettingsHandle, beats: BeatsHandle) -> Self {
@@ -137,23 +140,10 @@ impl VisualsPage {
             .find(|slot| slot.kind() == VisualKind::Spectrum)
             .map(|slot| &slot.content);
         // The grain goes last, over every layer, as grain on a print does.
-        let LitBackdrop {
-            lava,
-            chroma,
-            soft_sparks,
-            ..
-        } = self.look;
+        let LitBackdrop { lava, chroma, .. } = self.look;
         let open = self.arrangement == Arrangement::Open;
         stack![
-            halo(
-                state,
-                spectrum,
-                lava,
-                open,
-                soft_sparks,
-                chroma,
-                &self.beats
-            ),
+            halo(state, spectrum, lava, open, chroma, &self.beats),
             visuals,
             grain()
         ]
@@ -230,6 +220,7 @@ impl VisualsPage {
                 ],
             ),
             open_layer(find(VisualKind::Oscilloscope), OPEN_SCOPE_LANE),
+            open_level(find(VisualKind::Loudness)),
         ]
         .into()
     }
@@ -267,11 +258,14 @@ impl VisualsPage {
 
     /// Splits the shown visuals for `arrangement`; the stacked layout needs a spectrum to put on top.
     pub(in crate::ui) fn arrange(&mut self, arrangement: Arrangement) {
-        // The open floor has places for the spectrum, the scope and the stereometer only.
+        // The open floor has places for the spectrum, the scope, the stereometer and a readout.
         let placeable = |kind| {
             matches!(
                 kind,
-                VisualKind::Spectrum | VisualKind::Oscilloscope | VisualKind::Stereometer
+                VisualKind::Spectrum
+                    | VisualKind::Oscilloscope
+                    | VisualKind::Stereometer
+                    | VisualKind::Loudness
             )
         };
         let arrangement = match arrangement {
@@ -286,6 +280,7 @@ impl VisualsPage {
             match &slot.content {
                 VisualContent::Stereometer(state) => state.borrow_mut().set_open_floor(open),
                 VisualContent::Spectrum(state) => state.borrow_mut().set_open_floor(open),
+                VisualContent::Loudness(state) => state.borrow_mut().set_open_floor(open),
                 _ => {}
             }
         }
@@ -324,6 +319,26 @@ impl VisualsPage {
             .cloned()
             .collect();
     }
+}
+
+/// The open floor's loudness readout, in the bottom right corner.
+fn open_level(slot: Option<&VisualSlot>) -> Element<'_, VisualsMessage> {
+    let Some(slot) = slot else {
+        return Space::new().into();
+    };
+    let [width, height] = OPEN_LEVEL_SIZE;
+    let readout = mouse_area(
+        container(visual_area(&slot.content))
+            .width(width)
+            .height(height),
+    )
+    .on_enter(VisualsMessage::PaneHovered(Some(slot.kind())))
+    .on_exit(VisualsMessage::PaneHovered(None));
+    container(readout)
+        .padding(OPEN_LEVEL_MARGIN)
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill)
+        .into()
 }
 
 /// One layer of the open floor: `slot` in the bottom `share` of `of` parts of the window's height.

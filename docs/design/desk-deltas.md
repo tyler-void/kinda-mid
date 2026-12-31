@@ -19,7 +19,7 @@ Tyler kept all nine deltas and the hierarchy rule. Each delta is an option, off 
 ## Order to build in (one per round)
 
 1. Keyline
-2. PannedSparks
+2. PannedSparks (removed, with 0.1's glints. See "Sparkles, removed".)
 3. Layout
 4. CalmScope
 5. BandScope (an alternative to CalmScope: the two options exclude each other)
@@ -77,6 +77,8 @@ The open floor gives each of the two long lines the whole width: the spectrum li
 - **Stereometer:** a half-disc of radius 330 px, centred at the bottom middle, drawn behind the scope. Stereo is about left and right, so it is the one meter that is symmetric about the centre, and a mono signal rises straight up the middle. Its dots are at 42% (0.1: 55%), because it sits behind the scope.
 - **Correlation:** the bar and its labels go. The reading becomes the tint of the stereometer's outer arc: `contour-ink` while L and R agree, toward `correlation-out` red only as they cancel, alpha 0.10 + 0.22 × max(0, −correlation), 1.2 px. The number was an engineering readout; the tint keeps the warning without adding an instrument. (First specced as green for in phase: music's correlation is almost always positive, so the arc was green all the time.)
 - **Mouth:** centred and 40% wide, over the stereometer's dome. (First specced at 56%, under 300 Hz–3 kHz on the spectrum's own axis; on screen that sat about 100 px right of the dome and read as off centre. What the mouth shows does not depend on where it sits: it always speaks the mids.) Its rows run from 24% to 74% of the height, which puts the lips at about 47%, just under the line. 0.1 has it centred, 66% wide, with rows from 16% to 94%.
+
+- **Level** (added 2026-12-31, Tyler's ask): with the loudness meter on, a readout 150 px wide in the bottom right corner, 22 px in, clear of the scope's lane and the dome. The right meter's level in 20 px numbers, the left one's held peak under it at 11 px, and a 2 px hairline from −40 to 0 dB with the peak as a tick. Ink at 75% and 40%; the peak turns the meter's danger red within 1 dB of clipping (dBTP). The numbers change five times a second so they can be read; the hairline moves every frame.
 
 **Hierarchy, brightest first:** the spectrum line, then the scope, then the mouth and the stereometer as texture behind them. Depth replaces walls: overlap is resolved by lightness and the keyline.
 
@@ -192,6 +194,12 @@ The melody's pitch drips off the spectrum line, at the frequency where it was su
 **What it needs:** a pitch for the melody. In the synthetic song it is exact. From a mix it is rough: the prototype's "Your track" uses a harmonic sum over 110–900 Hz. A real build should take the pitch from the isolated vocal (the vocal-isolation work), using YIN or pYIN with an octave check.
 
 **For Claude Code:** a pitch tracker in the DSP, plus a new layer in `src/visuals/spectrum/render.rs` that keeps a 3.4 s ring of points. Option `melody_thread: false` by default.
+
+---
+
+## Sparkles, removed
+
+2026-12-31, Tyler: "the sparklings can be removed outright". Both kinds are gone: 0.1's 1-px glints and PannedSparks' soft sparks, with the `sparks` option and the stereo filters that placed them. The treble now only puts a sheen on the wax's rim. The PannedSparks section above stays as the record of what it was; the code is in the history up to 0.3.0.
 
 ---
 

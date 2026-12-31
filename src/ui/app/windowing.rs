@@ -7,7 +7,7 @@ use super::message::Message;
 use super::{ActiveSettings, UiApp};
 use crate::domain::visuals::VisualKind;
 use crate::persistence::settings::{
-    Backdrop, BarHeight, MainWindowSettings, PopoutWindowSettings, Sparks, UiSettings, WindowLayout,
+    Backdrop, BarHeight, MainWindowSettings, PopoutWindowSettings, UiSettings, WindowLayout,
 };
 #[cfg(target_os = "linux")]
 use crate::persistence::settings::{BarAlignment, clamp_bar_height};
@@ -312,7 +312,6 @@ impl UiApp {
         Some(LitBackdrop {
             lava,
             chroma: window.chroma,
-            soft_sparks: window.sparks == Sparks::Soft,
             beats: window.beats,
             beat_offset_ms: window.beat_offset_ms.get(),
         })
